@@ -1,0 +1,36 @@
+id = "turret_sam"
+display_name = "防空导弹塔"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [1, 1]
+cost = 360.0
+build_time = 4.5
+
+max_hp = 460.0
+armor = 10.0
+armor_class = "structure"
+
+radius = 15.0
+sight_range = 380.0
+sprite_key = "turret_base"
+turret_sprite_key = "turret_mlrs"
+visual_size = 36.0
+
+[[weapons]]
+name = "SAM Interceptor Battery"
+damage = 72.0
+armor_pen = 16.0
+range = 350.0
+cooldown = 1.45
+burst_count = 2
+burst_spread = 0.08
+projectile_speed = 440.0
+splash_radius = 20.0
+projectile_kind = "missile"
+interceptable = true
+can_hit_land = false
+can_hit_sea = false
+can_hit_air = true
+turret_turn_rate = 5.0
+muzzle_offset = 14.0

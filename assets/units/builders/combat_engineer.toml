@@ -1,0 +1,45 @@
+id = "combat_engineer"
+display_name = "战斗工兵车"
+branch = "builder"
+domain = "amphibious"
+cost = 250.0
+build_time = 4.0
+build_power = 45.0
+can_produce = [
+    "resource_extractor",
+    "land_factory",
+    "naval_shipyard",
+    "airfield",
+    "turret_autocannon",
+    "turret_sam",
+    "turret_point_defense",
+    "turret_railgun",
+    "shield_generator",
+]
+
+max_hp = 160.0
+armor = 4.0
+armor_class = "light"
+
+speed = 78.0
+turn_rate = 5.0
+radius = 10.0
+sight_range = 240.0
+
+sprite_key = "combat_engineer"
+turret_sprite_key = "engineer_crane"
+visual_size = 28.0
+vfx_kind = "wheeled_tracks"
+
+[[weapons]]
+name = "Self-Defense MG"
+damage = 6.0
+armor_pen = 1.0
+range = 120.0
+cooldown = 0.45
+projectile_speed = 460.0
+projectile_kind = "bullet"
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = false
+muzzle_offset = 10.0

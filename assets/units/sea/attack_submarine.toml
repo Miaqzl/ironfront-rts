@@ -1,0 +1,38 @@
+id = "attack_submarine"
+display_name = "攻击潜艇"
+branch = "sea"
+domain = "sea"
+is_submersible = true
+cost = 520.0
+build_time = 6.0
+
+max_hp = 340.0
+armor = 8.0
+armor_class = "medium"
+
+speed = 64.0
+turn_rate = 2.5
+radius = 12.5
+sight_range = 280.0
+
+sprite_key = "attack_submarine"
+visual_size = 38.0
+vfx_kind = "submarine_bubbles"
+
+[[weapons]]
+name = "Heavy Torpedo"
+damage = 110.0
+armor_pen = 22.0
+range = 260.0
+cooldown = 2.3
+burst_count = 2
+burst_spread = 0.06
+projectile_speed = 230.0
+splash_radius = 16.0
+projectile_kind = "torpedo"
+can_hit_land = false
+can_hit_sea = true
+can_hit_air = false
+can_hit_submerged = true
+turret_turn_rate = 0.0
+muzzle_offset = 16.0

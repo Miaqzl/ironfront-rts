@@ -1,0 +1,389 @@
+use ironfront_core::{LayerId, MovementDomain, UnitBranch};
+use serde::{Deserialize, Serialize};
+
+/// Armor classes for tactical rock-paper-scissors & armor penetration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ArmorClass {
+    #[default]
+    Light,
+    Medium,
+    Heavy,
+    SuperHeavy,
+    Structure,
+    Aircraft,
+}
+
+/// Movement VFX archetype so terrain-aware particles/decals are data-driven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MovementVfxKind {
+    #[default]
+    None,
+    InfantryFootsteps,
+    WheeledTracks,
+    TankTreads,
+    MechStomp,
+    NavalLightWake,
+    NavalHeavyWake,
+    SubmarineBubbles,
+    JetContrail,
+    RotorWash,
+    HoverGlow,
+}
+
+/// Projectile visual & kinematic behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectileKind {
+    #[default]
+    Bullet,
+    Shell,
+    Missile,
+    Torpedo,
+    Laser,
+    Plasma,
+    Railgun,
+    Bomb,
+}
+
+/// Shield configuration (self-regenerating or area shield projector).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShieldDef {
+    pub max_shield: f32,
+    pub regen_per_sec: f32,
+    pub regen_delay: f32,
+    #[serde(default)]
+    pub aura_radius: f32,
+}
+
+/// Point-defense system (intercepts incoming enemy missiles/artillery shells in mid-air).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PointDefenseDef {
+    pub range: f32,
+    pub cooldown: f32,
+    #[serde(default = "default_one_u8")]
+    pub burst: u8,
+    #[serde(default = "default_pd_color")]
+    pub beam_color: [f32; 4],
+}
+
+fn default_one_u8() -> u8 {
+    1
+}
+
+fn default_pd_color() -> [f32; 4] {
+    [0.35, 0.95, 1.0, 1.0]
+}
+
+/// How a multi-barrel turret fires its barrels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BarrelFireMode {
+    /// Fires all `burst_count` barrels simultaneously in one salvo.
+    #[default]
+    Salvo,
+    /// Fires barrels one-by-one in sequence (staggered across barrels!).
+    Alternating,
+}
+
+/// Weapon / Turret mount definition.
+/// Supports multi-turret units (e.g. Battleship front/rear/AA turrets), explicit `render_order`
+/// sorting, hull `mount_offset`, per-turret sprites, and staggered multi-barrel firing!
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WeaponDef {
+    pub name: String,
+    #[serde(default)]
+    pub turret_id: String,
+    /// Explicit draw order for multi-turret units (higher renders on top).
+    #[serde(default)]
+    pub render_order: i8,
+    /// Local [forward, lateral] position on the unit hull where this turret is mounted!
+    #[serde(default)]
+    pub mount_offset: [f32; 2],
+    /// Optional per-turret sprite override (allows different sprites for each turret on one unit!).
+    #[serde(default)]
+    pub turret_sprite_key: Option<String>,
+    /// Visual scale multiplier for this turret's sprite (defaults to 1.0 of unit visual_size).
+    #[serde(default = "default_one_f32")]
+    pub turret_scale: f32,
+    #[serde(default)]
+    pub fire_mode: BarrelFireMode,
+    /// Delay between staggered barrel shots (seconds).
+    #[serde(default)]
+    pub barrel_delay: f32,
+    /// Custom barrel firing sequence (e.g. `[0, 2, 1]` fires barrel 1 -> barrel 3 -> barrel 2!).
+    #[serde(default)]
+    pub barrel_fire_order: Vec<usize>,
+    /// If true, this weapon's turret cannot rotate independently — the whole unit hull turns to aim.
+    #[serde(default)]
+    pub turret_fixed: bool,
+    /// Max angle offset (degrees) from turret/hull facing within which the weapon can fire.
+    #[serde(default = "default_firing_arc")]
+    pub firing_arc_deg: f32,
+    /// Charge-up time (seconds) before firing each shot (0 = instant fire, >0 = glowing charge-up).
+    #[serde(default)]
+    pub charge_time: f32,
+    /// Fraction of damage (0.0..=1.0) that bypasses energy shields directly onto hull HP.
+    #[serde(default)]
+    pub shield_pierce: f32,
+    /// Parabolic ballistic arc height in world units (0 = direct fire, >0 = mortar/howitzer arc).
+    #[serde(default)]
+    pub ballistic_arc: f32,
+    /// Deterministic impact scatter radius in world units (for mortars, MLRS, artillery).
+    #[serde(default)]
+    pub inaccuracy_radius: f32,
+
+    pub damage: f32,
+    #[serde(default)]
+    pub armor_pen: f32,
+    pub range: f32,
+    pub cooldown: f32,
+    #[serde(default = "default_one_u8")]
+    pub burst_count: u8,
+    #[serde(default)]
+    pub burst_spread: f32,
+    pub projectile_speed: f32,
+    #[serde(default)]
+    pub splash_radius: f32,
+    #[serde(default)]
+    pub projectile_kind: ProjectileKind,
+    /// Visual projectile [length, width] in world units, matched to barrel caliber!
+    #[serde(default)]
+    pub projectile_size: Option<[f32; 2]>,
+    #[serde(default)]
+    pub interceptable: bool,
+
+    /// Target domain/layer flags (plus optional custom min/max LayerId for modders).
+    #[serde(default = "default_true")]
+    pub can_hit_land: bool,
+    #[serde(default = "default_true")]
+    pub can_hit_sea: bool,
+    #[serde(default)]
+    pub can_hit_air: bool,
+    #[serde(default)]
+    pub can_hit_submerged: bool,
+    #[serde(default)]
+    pub min_target_layer: Option<i16>,
+    #[serde(default)]
+    pub max_target_layer: Option<i16>,
+
+    /// Turret rotation speed in rad/s (0 = fixed forward).
+    #[serde(default = "default_turret_turn")]
+    pub turret_turn_rate: f32,
+    /// Legacy single forward offset (used if `muzzle_points` is empty).
+    #[serde(default)]
+    pub muzzle_offset: f32,
+    /// Exact local [forward, lateral] offsets for each barrel/gun on the turret/hull!
+    #[serde(default)]
+    pub muzzle_points: Vec<[f32; 2]>,
+    /// Visual muzzle flash scale (matched to gun caliber).
+    #[serde(default = "default_flash_scale")]
+    pub muzzle_flash_scale: f32,
+}
+
+impl WeaponDef {
+    /// Resolve exact local `[forward, lateral]` muzzle point for shot index `shot_idx`,
+    /// honoring custom `barrel_fire_order` (e.g. `[0, 2, 1]`).
+    pub fn muzzle_for_shot(&self, shot_idx: usize) -> [f32; 2] {
+        if self.muzzle_points.is_empty() {
+            [self.muzzle_offset, 0.0]
+        } else if !self.barrel_fire_order.is_empty() {
+            let barrel_idx = self.barrel_fire_order[shot_idx % self.barrel_fire_order.len()];
+            self.muzzle_points[barrel_idx % self.muzzle_points.len()]
+        } else {
+            self.muzzle_points[shot_idx % self.muzzle_points.len()]
+        }
+    }
+
+    /// Effective half-angle firing cone in radians.
+    pub fn effective_firing_arc_rad(&self) -> f32 {
+        let deg = if self.turret_fixed && self.firing_arc_deg >= 359.0 {
+            22.0
+        } else {
+            self.firing_arc_deg
+        };
+        deg.clamp(4.0, 360.0).to_radians()
+    }
+}
+
+fn default_firing_arc() -> f32 {
+    360.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_turret_turn() -> f32 {
+    4.5
+}
+
+fn default_flash_scale() -> f32 {
+    1.0
+}
+
+fn default_one_f32() -> f32 {
+    1.0
+}
+
+fn default_build_range() -> f32 {
+    135.0
+}
+
+fn default_accel() -> f32 {
+    6.5
+}
+
+/// Complete data-driven definition for any unit or building.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnitDef {
+    pub id: String,
+    pub display_name: String,
+    pub branch: UnitBranch,
+    pub domain: MovementDomain,
+    #[serde(default)]
+    pub is_building: bool,
+    /// Optional explicit grid footprint `[width_tiles, height_tiles]` (e.g. `[2, 2]`, `[4, 2]`).
+    /// If omitted, auto-calculated from `radius` and the active build grid size.
+    #[serde(default)]
+    pub footprint_tiles: Option<[u32; 2]>,
+    #[serde(default)]
+    pub is_submersible: bool,
+
+    /// Extensible vertical layer for modders (defaults based on domain if omitted).
+    #[serde(default)]
+    pub layer: Option<i16>,
+    /// Cruise altitude for aircraft (0 for ground/sea). Drives takeoff/landing transitions!
+    #[serde(default)]
+    pub cruise_altitude: f32,
+    /// Takeoff / climb speed in altitude-units per second.
+    #[serde(default = "default_climb_rate")]
+    pub climb_rate: f32,
+    /// True for helicopters/VTOL hovercraft that can hover & land vertically; false for fixed-wing jets that loiter/circle!
+    #[serde(default)]
+    pub vtol: bool,
+
+    // Economy & production
+    pub cost: f32,
+    pub build_time: f32,
+    #[serde(default)]
+    pub income_per_sec: f32,
+    #[serde(default)]
+    pub can_produce: Vec<String>,
+    #[serde(default)]
+    pub build_power: f32,
+    /// Max working distance for builder construction & repair beams (engineers stop here, never face-hug!).
+    #[serde(default = "default_build_range")]
+    pub build_range: f32,
+
+    // Survivability
+    pub max_hp: f32,
+    #[serde(default)]
+    pub armor: f32,
+    #[serde(default)]
+    pub armor_class: ArmorClass,
+    #[serde(default)]
+    pub shield: Option<ShieldDef>,
+    #[serde(default)]
+    pub point_defense: Option<PointDefenseDef>,
+
+    // Kinematics
+    #[serde(default)]
+    pub speed: f32,
+    /// Unit physical mass (prevents light infantry from pushing heavy tanks/mechs!).
+    #[serde(default)]
+    pub mass: f32,
+    /// Smooth velocity acceleration responsiveness (higher = snappier, lower = heavier inertia).
+    #[serde(default = "default_accel")]
+    pub acceleration: f32,
+    #[serde(default = "default_turn_rate")]
+    pub turn_rate: f32,
+    pub radius: f32,
+    #[serde(default = "default_sight")]
+    pub sight_range: f32,
+
+    // Visuals & Moddable Resolution-Independent Sprites
+    pub sprite_key: String,
+    /// Optional second animation frame (e.g., moving tank treads / walking infantry).
+    #[serde(default)]
+    pub sprite_move_key: Option<String>,
+    #[serde(default)]
+    pub turret_sprite_key: Option<String>,
+    /// World display size in world units — independent of source PNG pixel resolution!
+    pub visual_size: f32,
+    #[serde(default)]
+    pub vfx_kind: MovementVfxKind,
+
+    // Weapons
+    #[serde(default)]
+    pub weapons: Vec<WeaponDef>,
+}
+
+impl UnitDef {
+    pub fn default_layer(&self) -> LayerId {
+        if let Some(l) = self.layer {
+            return LayerId(l);
+        }
+        if self.is_submersible {
+            LayerId::SUBMERGED
+        } else if self.domain == MovementDomain::Air {
+            LayerId::HIGH_AIR
+        } else {
+            LayerId::SURFACE
+        }
+    }
+
+    pub fn effective_cruise_altitude(&self) -> f32 {
+        if self.cruise_altitude > 0.0 {
+            self.cruise_altitude
+        } else if self.domain == MovementDomain::Air {
+            24.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Physical mass for separation physics (infantry cannot push heavy tanks/mechs!).
+    #[inline]
+    pub fn effective_mass(&self) -> f32 {
+        if self.mass > 0.0 {
+            return self.mass;
+        }
+        if self.is_building {
+            return 1000.0;
+        }
+        match self.armor_class {
+            ArmorClass::Light => 1.0,
+            ArmorClass::Aircraft => 4.0,
+            ArmorClass::Medium => 8.0,
+            ArmorClass::Heavy => 30.0,
+            ArmorClass::SuperHeavy => 90.0,
+            ArmorClass::Structure => 1000.0,
+        }
+    }
+
+    /// Grid footprint `[width_tiles, height_tiles]` for building placement & alignment.
+    /// Uses explicit `footprint_tiles` from TOML if configured, otherwise auto-calculates from `radius`.
+    #[inline]
+    pub fn effective_footprint_tiles(&self, grid_size: f32) -> [u32; 2] {
+        if let Some([w, h]) = self.footprint_tiles {
+            return [w.max(1), h.max(1)];
+        }
+        let g = grid_size.max(8.0);
+        let n = ((self.radius * 2.0) / g).ceil().max(1.0) as u32;
+        [n, n]
+    }
+}
+
+fn default_turn_rate() -> f32 {
+    3.8
+}
+
+fn default_sight() -> f32 {
+    260.0
+}
+
+fn default_climb_rate() -> f32 {
+    11.0
+}

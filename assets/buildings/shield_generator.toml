@@ -1,0 +1,23 @@
+id = "shield_generator"
+display_name = "区域护盾发生器"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [2, 2]
+cost = 850.0
+build_time = 9.0
+
+max_hp = 720.0
+armor = 14.0
+armor_class = "structure"
+
+radius = 19.0
+sight_range = 260.0
+sprite_key = "shield_generator"
+visual_size = 46.0
+
+[shield]
+max_shield = 1600.0
+regen_per_sec = 55.0
+regen_delay = 4.0
+aura_radius = 220.0

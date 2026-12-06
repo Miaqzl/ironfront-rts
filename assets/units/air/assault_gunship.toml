@@ -1,0 +1,41 @@
+id = "assault_gunship"
+display_name = "武装直升机"
+branch = "air"
+domain = "air"
+cruise_altitude = 20.0
+climb_rate = 10.0
+vtol = true
+cost = 460.0
+build_time = 5.8
+
+max_hp = 310.0
+armor = 8.0
+armor_class = "aircraft"
+
+speed = 110.0
+turn_rate = 4.2
+radius = 12.5
+sight_range = 300.0
+
+sprite_key = "assault_gunship"
+turret_sprite_key = "rotor_blades"
+visual_size = 38.0
+vfx_kind = "rotor_wash"
+
+[[weapons]]
+name = "Hellfire Rockets"
+damage = 34.0
+armor_pen = 12.0
+range = 220.0
+cooldown = 1.15
+burst_count = 2
+burst_spread = 0.09
+projectile_speed = 380.0
+splash_radius = 16.0
+projectile_kind = "missile"
+interceptable = true
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+turret_turn_rate = 0.0
+muzzle_offset = 14.0

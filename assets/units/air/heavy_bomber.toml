@@ -1,0 +1,39 @@
+id = "heavy_bomber"
+display_name = "战略轰炸机"
+branch = "air"
+domain = "air"
+cruise_altitude = 36.0
+climb_rate = 9.0
+cost = 780.0
+build_time = 8.5
+
+max_hp = 520.0
+armor = 12.0
+armor_class = "aircraft"
+
+speed = 124.0
+turn_rate = 2.4
+radius = 17.0
+sight_range = 320.0
+
+sprite_key = "heavy_bomber"
+visual_size = 48.0
+vfx_kind = "jet_contrail"
+
+[[weapons]]
+name = "Carpet Bomb Payload"
+damage = 95.0
+armor_pen = 18.0
+range = 170.0
+cooldown = 2.6
+burst_count = 3
+burst_spread = 0.22
+projectile_speed = 240.0
+splash_radius = 44.0
+projectile_kind = "bomb"
+interceptable = true
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = false
+turret_turn_rate = 0.0
+muzzle_offset = 12.0

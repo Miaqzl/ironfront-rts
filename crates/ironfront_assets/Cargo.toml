@@ -1,0 +1,9 @@
+[package]
+name = "ironfront_assets"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image.workspace = true
+rustc-hash.workspace = true
+log.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "ironfront_audio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ironfront_core.workspace = true
+ironfront_data.workspace = true
+ironfront_sim.workspace = true
+glam.workspace = true
+rodio.workspace = true
+log.workspace = true

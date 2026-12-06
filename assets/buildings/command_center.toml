@@ -1,0 +1,43 @@
+id = "command_center"
+display_name = "指挥中心"
+branch = "economy"
+domain = "building"
+is_building = true
+footprint_tiles = [3, 3]
+cost = 2500.0
+build_time = 20.0
+income_per_sec = 20.0
+can_produce = ["combat_engineer"]
+
+max_hp = 3500.0
+armor = 22.0
+armor_class = "structure"
+
+radius = 30.0
+sight_range = 420.0
+sprite_key = "command_center"
+visual_size = 64.0
+
+[shield]
+max_shield = 1200.0
+regen_per_sec = 30.0
+regen_delay = 5.0
+
+[point_defense]
+range = 210.0
+cooldown = 0.40
+burst = 2
+beam_color = [0.3, 0.95, 1.0, 1.0]
+
+[[weapons]]
+name = "HQ Defense Laser"
+damage = 38.0
+armor_pen = 12.0
+range = 270.0
+cooldown = 0.65
+projectile_speed = 650.0
+projectile_kind = "laser"
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+muzzle_offset = 18.0

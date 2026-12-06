@@ -1,0 +1,50 @@
+id = "aegis_mech"
+display_name = "重型护盾机甲"
+branch = "land"
+domain = "amphibious"
+cost = 1450.0
+build_time = 13.0
+
+max_hp = 1250.0
+armor = 24.0
+armor_class = "super_heavy"
+
+speed = 46.0
+turn_rate = 2.4
+radius = 17.5
+sight_range = 320.0
+
+sprite_key = "aegis_mech"
+turret_sprite_key = "turret_mech"
+visual_size = 48.0
+vfx_kind = "mech_stomp"
+
+[shield]
+max_shield = 650.0
+regen_per_sec = 28.0
+regen_delay = 4.0
+
+[point_defense]
+range = 165.0
+cooldown = 0.45
+burst = 1
+beam_color = [0.3, 0.95, 1.0, 1.0]
+
+[[weapons]]
+name = "Twin Plasma Cannon"
+damage = 82.0
+armor_pen = 22.0
+range = 275.0
+cooldown = 1.25
+burst_count = 2
+burst_spread = 0.04
+projectile_speed = 480.0
+splash_radius = 22.0
+projectile_kind = "plasma"
+projectile_size = [10.0, 4.5]
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+turret_turn_rate = 3.2
+muzzle_points = [[20.0, -9.5], [20.0, 9.5]]
+muzzle_flash_scale = 1.35

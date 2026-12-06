@@ -1,0 +1,18 @@
+id = "resource_extractor"
+display_name = "资源采集器"
+branch = "economy"
+domain = "building"
+is_building = true
+footprint_tiles = [2, 2]
+cost = 350.0
+build_time = 5.0
+income_per_sec = 18.0
+
+max_hp = 520.0
+armor = 10.0
+armor_class = "structure"
+
+radius = 20.0
+sight_range = 200.0
+sprite_key = "resource_extractor"
+visual_size = 44.0

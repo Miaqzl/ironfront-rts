@@ -1,0 +1,52 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ironfront_core",
+    "crates/ironfront_data",
+    "crates/ironfront_sim",
+    "crates/ironfront_audio",
+    "crates/ironfront_assets",
+    "crates/ironfront_render",
+    "crates/ironfront_app",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+
+[workspace.dependencies]
+glam = { version = "0.29", features = ["serde", "bytemuck"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+rayon = "1.10"
+bytemuck = { version = "1.21", features = ["derive"] }
+rustc-hash = "2.1"
+log = "0.4"
+env_logger = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+wgpu = "23.0"
+winit = "0.30"
+pollster = "0.4"
+egui = "0.30"
+egui-wgpu = "0.30"
+egui-winit = "0.30"
+rodio = { version = "0.20", default-features = false, features = ["wav", "vorbis", "mp3"] }
+
+ironfront_core = { path = "crates/ironfront_core" }
+ironfront_data = { path = "crates/ironfront_data" }
+ironfront_sim = { path = "crates/ironfront_sim" }
+ironfront_audio = { path = "crates/ironfront_audio" }
+ironfront_assets = { path = "crates/ironfront_assets" }
+ironfront_render = { path = "crates/ironfront_render" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

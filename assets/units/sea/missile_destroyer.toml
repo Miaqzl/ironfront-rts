@@ -1,0 +1,44 @@
+id = "missile_destroyer"
+display_name = "导弹驱逐舰"
+branch = "sea"
+domain = "sea"
+cost = 560.0
+build_time = 6.5
+
+max_hp = 540.0
+armor = 12.0
+armor_class = "medium"
+
+speed = 76.0
+turn_rate = 2.4
+radius = 15.0
+sight_range = 340.0
+
+sprite_key = "missile_destroyer"
+turret_sprite_key = "turret_mlrs"
+visual_size = 44.0
+vfx_kind = "naval_light_wake"
+
+[point_defense]
+range = 160.0
+cooldown = 0.42
+burst = 1
+beam_color = [1.0, 0.85, 0.35, 1.0]
+
+[[weapons]]
+name = "Anti-Ship/AA VLS"
+damage = 46.0
+armor_pen = 12.0
+range = 310.0
+cooldown = 1.85
+burst_count = 2
+burst_spread = 0.09
+projectile_speed = 310.0
+splash_radius = 20.0
+projectile_kind = "missile"
+interceptable = true
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+can_hit_submerged = true
+muzzle_offset = 16.0

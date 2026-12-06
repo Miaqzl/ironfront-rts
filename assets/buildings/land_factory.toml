@@ -1,0 +1,25 @@
+id = "land_factory"
+display_name = "陆军兵工厂"
+branch = "production"
+domain = "building"
+is_building = true
+footprint_tiles = [3, 2]
+cost = 600.0
+build_time = 7.0
+can_produce = [
+    "combat_engineer",
+    "shock_trooper",
+    "scout_buggy",
+    "main_battle_tank",
+    "rocket_artillery",
+    "aegis_mech",
+]
+
+max_hp = 1200.0
+armor = 14.0
+armor_class = "structure"
+
+radius = 26.0
+sight_range = 240.0
+sprite_key = "land_factory"
+visual_size = 56.0

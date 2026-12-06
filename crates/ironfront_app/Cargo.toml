@@ -1,0 +1,21 @@
+[package]
+name = "ironfront_app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ironfront_core.workspace = true
+ironfront_data.workspace = true
+ironfront_sim.workspace = true
+ironfront_audio.workspace = true
+ironfront_assets.workspace = true
+ironfront_render.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+log.workspace = true
+env_logger.workspace = true

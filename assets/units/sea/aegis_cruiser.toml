@@ -1,0 +1,46 @@
+id = "aegis_cruiser"
+display_name = "宙斯盾护盾巡洋舰"
+branch = "sea"
+domain = "sea"
+cost = 1280.0
+build_time = 11.5
+
+max_hp = 920.0
+armor = 18.0
+armor_class = "heavy"
+
+speed = 62.0
+turn_rate = 2.0
+radius = 18.0
+sight_range = 380.0
+
+sprite_key = "aegis_cruiser"
+turret_sprite_key = "turret_railgun"
+visual_size = 52.0
+vfx_kind = "naval_heavy_wake"
+
+[shield]
+max_shield = 780.0
+regen_per_sec = 36.0
+regen_delay = 3.5
+aura_radius = 150.0
+
+[point_defense]
+range = 210.0
+cooldown = 0.26
+burst = 2
+beam_color = [0.25, 0.92, 1.0, 1.0]
+
+[[weapons]]
+name = "Naval Railgun"
+damage = 96.0
+armor_pen = 28.0
+range = 340.0
+cooldown = 1.9
+projectile_speed = 760.0
+projectile_kind = "railgun"
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+turret_turn_rate = 3.0
+muzzle_offset = 22.0

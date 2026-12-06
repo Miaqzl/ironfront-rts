@@ -1,0 +1,38 @@
+id = "turret_railgun"
+display_name = "重型磁轨炮塔"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [2, 2]
+cost = 780.0
+build_time = 8.0
+
+max_hp = 920.0
+armor = 20.0
+armor_class = "structure"
+
+radius = 19.0
+sight_range = 440.0
+sprite_key = "turret_heavy_base"
+turret_sprite_key = "turret_railgun"
+visual_size = 46.0
+
+[[weapons]]
+name = "Hypervelocity Railgun"
+damage = 165.0
+armor_pen = 32.0
+range = 420.0
+cooldown = 2.5
+charge_time = 0.55
+shield_pierce = 0.65
+projectile_speed = 860.0
+splash_radius = 24.0
+projectile_kind = "railgun"
+projectile_size = [24.0, 3.2]
+interceptable = false
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = false
+turret_turn_rate = 2.6
+muzzle_points = [[24.0, 0.0]]
+muzzle_flash_scale = 1.65

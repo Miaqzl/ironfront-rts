@@ -1,0 +1,40 @@
+id = "interceptor"
+display_name = "制空拦截机"
+branch = "air"
+domain = "air"
+cruise_altitude = 30.0
+climb_rate = 14.0
+cost = 320.0
+build_time = 4.5
+
+max_hp = 190.0
+armor = 4.0
+armor_class = "aircraft"
+
+speed = 168.0
+turn_rate = 4.6
+radius = 11.0
+sight_range = 340.0
+
+sprite_key = "interceptor"
+visual_size = 34.0
+vfx_kind = "jet_contrail"
+
+[[weapons]]
+name = "Air-to-Air Sidewinder"
+damage = 38.0
+armor_pen = 8.0
+range = 240.0
+cooldown = 1.05
+burst_count = 2
+burst_spread = 0.08
+projectile_speed = 460.0
+projectile_kind = "missile"
+interceptable = true
+can_hit_land = false
+can_hit_sea = false
+can_hit_air = true
+turret_fixed = true
+firing_arc_deg = 28.0
+turret_turn_rate = 0.0
+muzzle_offset = 14.0

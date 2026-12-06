@@ -1,0 +1,24 @@
+# Rust build artifacts & debug symbols
+/target/
+**/*.rs.bk
+*.pdb
+*.exe
+
+# Generated runtime caches & local user settings
+assets/sprites/unit_atlas.png
+user_settings.toml
+*.log
+
+# Python bot caches
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

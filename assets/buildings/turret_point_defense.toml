@@ -1,0 +1,24 @@
+id = "turret_point_defense"
+display_name = "点防御激光塔"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [1, 1]
+cost = 420.0
+build_time = 5.0
+
+max_hp = 540.0
+armor = 12.0
+armor_class = "structure"
+
+radius = 15.0
+sight_range = 300.0
+sprite_key = "turret_pd_base"
+turret_sprite_key = "turret_pd_emitter"
+visual_size = 38.0
+
+[point_defense]
+range = 250.0
+cooldown = 0.16
+burst = 3
+beam_color = [0.20, 1.0, 0.85, 1.0]

@@ -1,0 +1,25 @@
+id = "naval_shipyard"
+display_name = "海军造船厂"
+branch = "production"
+domain = "sea"
+is_building = true
+footprint_tiles = [4, 2]
+cost = 680.0
+build_time = 8.0
+can_produce = [
+    "naval_engineer",
+    "patrol_gunboat",
+    "missile_destroyer",
+    "heavy_battleship",
+    "attack_submarine",
+    "aegis_cruiser",
+]
+
+max_hp = 1350.0
+armor = 14.0
+armor_class = "structure"
+
+radius = 28.0
+sight_range = 260.0
+sprite_key = "naval_shipyard"
+visual_size = 60.0
