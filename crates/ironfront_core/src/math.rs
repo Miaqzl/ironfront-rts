@@ -1,4 +1,5 @@
 use glam::Vec2;
+use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 /// Normalize angle to [-PI, PI].
@@ -37,7 +38,7 @@ pub fn angle_to_vec2(angle: f32) -> Vec2 {
 }
 
 /// Deterministic fast PRNG (xorshift64*) for simulation & VFX without external RNG overhead.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct FastRng {
     state: u64,
 }

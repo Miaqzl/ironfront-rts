@@ -1,8 +1,9 @@
 mod hud;
 mod menu;
+mod placement;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,10 @@ use ironfront_audio::{AudioEngine, SfxKind};
 use ironfront_core::{FactionId, MapGenConfig, SimCommand, UnitDefId, UnitId, MAX_FACTIONS};
 use ironfront_data::{DataRegistry, FrameRateMode, MousePanMode, UserSettings};
 use ironfront_render::{Camera2D, RenderOverlayState, VfxSystem, WorldRenderer};
-use ironfront_sim::{BotController, BotProfile, BuiltinTacticalBot, ExternalProcessBot, SimWorld};
+use ironfront_sim::{
+    load_replay_file, load_save_file, save_replay_to_dir, save_game_to_dir, BotController,
+    BotProfile, BuiltinTacticalBot, ExternalProcessBot, ReplayInitConfig, ReplayPlayback, SimWorld,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -22,6 +26,9 @@ use winit::window::{Window, WindowId};
 
 use crate::hud::{HudAction, HudState};
 use crate::menu::{AppScreen, MenuAction, MenuState, MenuSubPanel, RebindTarget};
+use crate::placement::{
+    compute_build_line_positions, is_building_placement_valid, snap_building_to_grid,
+};
 
 const FIXED_DT: f32 = 1.0 / 30.0;
 
@@ -81,6 +88,7 @@ struct IronfrontApp {
     last_frame: Instant,
     fps_smooth: f32,
     pending_cmds: Vec<SimCommand>,
+    replay_playback: Option<ReplayPlayback>,
     hud_state: HudState,
     should_exit: bool,
 }
@@ -137,6 +145,7 @@ impl IronfrontApp {
             last_frame: Instant::now(),
             fps_smooth: 60.0,
             pending_cmds: Vec::new(),
+            replay_playback: None,
             hud_state: HudState::default(),
             should_exit: false,
         })
@@ -255,6 +264,7 @@ impl IronfrontApp {
             self.world.set_bot(FactionId(i as u8), None);
         }
         let mut active_teams = Vec::new();
+        let mut slot_bots = Vec::new();
         let mut p0_is_human = false;
         for (fac, team, profile, script, cwd) in slots {
             if *fac == FactionId::PLAYER && *profile == BotProfile::Human {
@@ -263,16 +273,31 @@ impl IronfrontApp {
             self.world
                 .set_bot(*fac, make_bot(*profile, script, cwd.as_deref()));
             active_teams.push((*fac, *team));
+            slot_bots.push((*fac, *profile, script.clone(), cwd.clone()));
         }
+        let human_fac = if p0_is_human {
+            Some(FactionId::PLAYER)
+        } else {
+            None
+        };
+        self.world.init_config = ReplayInitConfig {
+            map_cfg,
+            starting_credits,
+            economy_multiplier,
+            shared_ally_vision,
+            shared_ally_control,
+            starting_force,
+            human_faction: human_fac,
+            active_factions: active_teams.clone(),
+            slot_bots,
+        };
+        self.world.record_replay = true;
+        self.replay_playback = None;
         self.world.setup_match_with_preset(
             &self.registry,
             &active_teams,
             starting_force,
-            if p0_is_human {
-                Some(FactionId::PLAYER)
-            } else {
-                None
-            },
+            human_fac,
         );
 
         self.vfx = VfxSystem::new(24_000, 32_000);
@@ -580,18 +605,25 @@ impl IronfrontApp {
             }
         }
 
-        // Simulation step (runs live in-game when unpaused, and gently in background on MainMenu)
-        if !self.pending_cmds.is_empty() {
+        // Simulation step (live match OR deterministic Replay playback!)
+        if self.replay_playback.is_none() && !self.pending_cmds.is_empty() {
             self.world.apply_commands(&self.pending_cmds, &self.registry);
+            self.pending_cmds.clear();
+        } else if self.replay_playback.is_some() {
             self.pending_cmds.clear();
         }
         let sim_active = self.screen == AppScreen::MainMenu
             || (self.screen == AppScreen::InGame && !self.paused && !self.menu_state.pause_open);
         if sim_active {
             self.sim_accum += dt * self.sim_speed;
+            let max_steps = if self.replay_playback.is_some() { 16 } else { 4 };
             let mut steps = 0;
-            while self.sim_accum >= FIXED_DT && steps < 4 {
-                self.world.step(&self.registry, FIXED_DT);
+            while self.sim_accum >= FIXED_DT && steps < max_steps {
+                if let Some(pb) = &mut self.replay_playback {
+                    pb.step_tick(&mut self.world, &self.registry, FIXED_DT);
+                } else {
+                    self.world.step(&self.registry, FIXED_DT);
+                }
                 self.vfx.consume_events(&self.world.vfx_events);
                 if self.screen == AppScreen::InGame {
                     self.audio.consume_vfx_events(
@@ -661,6 +693,16 @@ impl IronfrontApp {
                     &mut self.hud_state,
                     &mut hud_actions,
                 );
+                if let Some(pb) = &self.replay_playback {
+                    menu::draw_replay_bar(
+                        ctx,
+                        &self.world,
+                        pb,
+                        &mut self.paused,
+                        &mut self.sim_speed,
+                        &mut menu_actions,
+                    );
+                }
                 if self.menu_state.pause_open {
                     menu::draw_pause_overlay(
                         ctx,
@@ -669,7 +711,7 @@ impl IronfrontApp {
                         &self.registry,
                         &mut menu_actions,
                     );
-                } else {
+                } else if self.replay_playback.is_none() {
                     menu::draw_match_over_report(
                         ctx,
                         &self.world,
@@ -859,6 +901,114 @@ impl IronfrontApp {
                         let fog = self.menu_state.match_fog_enabled;
                         self.start_new_skirmish(map_cfg, credits, econ, sav, sac, sf, fog, &active_slots);
                     }
+                }
+                MenuAction::SaveGame(name) => {
+                    let sg = self.world.to_save_game(name);
+                    match save_game_to_dir(Path::new("saves"), &sg) {
+                        Ok(p) => {
+                            self.menu_state.status_toast =
+                                Some(format!("✅ 存档成功: {}", p.display()));
+                            self.menu_state.refresh_saves_and_replays();
+                        }
+                        Err(e) => {
+                            self.menu_state.status_toast = Some(format!("❌ 存档失败: {e}"));
+                        }
+                    }
+                    self.audio.play_ui(SfxKind::OrderAck);
+                }
+                MenuAction::LoadGame(path) => match load_save_file(&path) {
+                    Ok(save) => {
+                        let slot_bots = save.init.slot_bots.clone();
+                        let human_fac = save.human_faction;
+                        self.world = SimWorld::from_save_game(save);
+                        for (fac, prof, cmd, cwd) in &slot_bots {
+                            self.world
+                                .set_bot(*fac, make_bot(*prof, cmd, cwd.as_deref()));
+                        }
+                        self.replay_playback = None;
+                        self.vfx = VfxSystem::new(24_000, 32_000);
+                        self.selected.clear();
+                        self.placing_building = None;
+                        self.paused = false;
+                        self.sim_speed = 1.0;
+                        self.menu_state.pause_open = false;
+                        self.menu_state.sub_panel = MenuSubPanel::None;
+                        self.menu_state.match_end_dismissed = false;
+                        self.menu_state.report_open = false;
+                        self.screen = AppScreen::InGame;
+                        self.fog_perspective = human_fac;
+                        self.camera.pos = if human_fac.is_some() {
+                            self.world.map.spawn_points[0]
+                        } else {
+                            Vec2::new(
+                                self.world.map.world_width() * 0.5,
+                                self.world.map.world_height() * 0.5,
+                            )
+                        };
+                        self.rebuild_renderer_if_ready();
+                        self.audio.play_ui(SfxKind::OrderAck);
+                    }
+                    Err(e) => {
+                        self.menu_state.status_toast = Some(format!("❌ 读档失败: {e}"));
+                    }
+                },
+                MenuAction::DeleteSave(path) => {
+                    let _ = std::fs::remove_file(&path);
+                    self.menu_state.refresh_saves_and_replays();
+                    self.audio.play_ui(SfxKind::UiClick);
+                }
+                MenuAction::SaveReplay(name) => {
+                    let rep = self.world.to_replay_file(name);
+                    match save_replay_to_dir(Path::new("replays"), &rep) {
+                        Ok(p) => {
+                            self.menu_state.status_toast =
+                                Some(format!("✅ 录像已保存: {}", p.display()));
+                            self.menu_state.refresh_saves_and_replays();
+                        }
+                        Err(e) => {
+                            self.menu_state.status_toast = Some(format!("❌ 保存录像失败: {e}"));
+                        }
+                    }
+                    self.audio.play_ui(SfxKind::OrderAck);
+                }
+                MenuAction::WatchReplay(path) => match load_replay_file(&path) {
+                    Ok(rep) => {
+                        let (pb, world) = ReplayPlayback::start(rep, &self.registry);
+                        self.world = world;
+                        self.replay_playback = Some(pb);
+                        self.vfx = VfxSystem::new(24_000, 32_000);
+                        self.selected.clear();
+                        self.placing_building = None;
+                        self.paused = false;
+                        self.sim_speed = 2.0;
+                        self.menu_state.pause_open = false;
+                        self.menu_state.sub_panel = MenuSubPanel::None;
+                        self.menu_state.report_open = false;
+                        self.screen = AppScreen::InGame;
+                        self.fog_perspective = None; // God view by default in Replay Theater!
+                        self.camera.pos = Vec2::new(
+                            self.world.map.world_width() * 0.5,
+                            self.world.map.world_height() * 0.5,
+                        );
+                        self.camera.zoom = 0.58;
+                        self.rebuild_renderer_if_ready();
+                        self.audio.play_ui(SfxKind::OrderAck);
+                    }
+                    Err(e) => {
+                        self.menu_state.status_toast = Some(format!("❌ 加载录像失败: {e}"));
+                    }
+                },
+                MenuAction::DeleteReplay(path) => {
+                    let _ = std::fs::remove_file(&path);
+                    self.menu_state.refresh_saves_and_replays();
+                    self.audio.play_ui(SfxKind::UiClick);
+                }
+                MenuAction::ExitReplay => {
+                    self.replay_playback = None;
+                    self.sim_speed = 1.0;
+                    self.paused = false;
+                    self.screen = AppScreen::MainMenu;
+                    self.audio.play_ui(SfxKind::UiClick);
                 }
                 MenuAction::ResumeGame => {
                     self.menu_state.pause_open = false;
@@ -1332,95 +1482,6 @@ fn make_bot(
             }
         },
     }
-}
-
-fn snap_building_to_grid(world_pos: Vec2, _enabled: bool, grid_size: f32, footprint: [u32; 2]) -> Vec2 {
-    // Mandatory Rusted-Warfare-style tactical grid snapping for all buildings!
-    let g = grid_size.max(8.0);
-    let sx = if footprint[0] % 2 == 1 {
-        (world_pos.x / g).floor() * g + g * 0.5
-    } else {
-        (world_pos.x / g).round() * g
-    };
-    let sy = if footprint[1] % 2 == 1 {
-        (world_pos.y / g).floor() * g + g * 0.5
-    } else {
-        (world_pos.y / g).round() * g
-    };
-    Vec2::new(sx, sy)
-}
-
-/// Computes a clean grid-aligned row/column of building centers when dragging left-click to place!
-fn compute_build_line_positions(
-    start_world: Vec2,
-    end_world: Vec2,
-    grid_size: f32,
-    footprint: [u32; 2],
-) -> Vec<Vec2> {
-    let g = grid_size.max(8.0);
-    let p0 = snap_building_to_grid(start_world, true, g, footprint);
-    let p1 = snap_building_to_grid(end_world, true, g, footprint);
-    let step_x = footprint[0].max(1) as f32 * g;
-    let step_y = footprint[1].max(1) as f32 * g;
-    let delta = p1 - p0;
-    if delta.x.abs() < step_x * 0.6 && delta.y.abs() < step_y * 0.6 {
-        return vec![p0];
-    }
-    let mut out = Vec::new();
-    let max_count = 16usize;
-    if delta.x.abs() >= delta.y.abs() {
-        let dir = delta.x.signum();
-        let count = ((delta.x.abs() / step_x).floor() as usize + 1).min(max_count);
-        for i in 0..count {
-            out.push(Vec2::new(p0.x + dir * step_x * i as f32, p0.y));
-        }
-    } else {
-        let dir = delta.y.signum();
-        let count = ((delta.y.abs() / step_y).floor() as usize + 1).min(max_count);
-        for i in 0..count {
-            out.push(Vec2::new(p0.x, p0.y + dir * step_y * i as f32));
-        }
-    }
-    out
-}
-
-fn is_building_placement_valid(
-    world: &SimWorld,
-    registry: &DataRegistry,
-    center: Vec2,
-    def: &ironfront_data::UnitDef,
-    grid_size: f32,
-) -> bool {
-    let [fw, fh] = def.effective_footprint_tiles(grid_size);
-    let g = grid_size.max(8.0);
-    let start_x = center.x - (fw as f32 * g) * 0.5 + g * 0.5;
-    let start_y = center.y - (fh as f32 * g) * 0.5 + g * 0.5;
-    for ty in 0..fh.min(8) {
-        for tx in 0..fw.min(8) {
-            let cell = Vec2::new(start_x + tx as f32 * g, start_y + ty as f32 * g);
-            if !world.map.is_passable_world(cell, def.domain) {
-                return false;
-            }
-        }
-    }
-    // Check non-overlap against existing buildings
-    let mut blocked = false;
-    world.unit_grid.query_radius(center, def.radius + 64.0, |u_u32| {
-        if blocked {
-            return;
-        }
-        let idx = u_u32 as usize;
-        if world.units.alive[idx] {
-            let odef = registry.get(world.units.def_id[idx]);
-            if odef.is_building {
-                let min_d = (def.radius + odef.radius) * 0.92;
-                if world.units.pos[idx].distance_squared(center) < min_d * min_d {
-                    blocked = true;
-                }
-            }
-        }
-    });
-    !blocked
 }
 
 fn main() {

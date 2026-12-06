@@ -227,7 +227,7 @@ pub trait BotController: Send {
     );
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum BotProfile {
     #[default]
     Human,
@@ -614,16 +614,17 @@ impl BotController for BuiltinTacticalBot {
 }
 
 // ============================================================================
-// External Process JSON IPC Bot (Python / Node / Rust / LLM Agents!)
-// Protocol: Engine sends 1 JSON line (`BotObservation`) to stdin every N ticks,
-// and reads 1 JSON line (`Vec<SimCommand>`) from stdout!
+// Async Non-Blocking External Process JSON IPC Bot (Any Language / LLM Agent!)
+// Runs stdin/stdout I/O on a dedicated worker thread so a slow or hung Bot
+// NEVER freezes the main 60 FPS game loop!
 // ============================================================================
 
 pub struct ExternalProcessBot {
     label: String,
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
-    stdout: Option<BufReader<ChildStdout>>,
+    req_tx: Option<std::sync::mpsc::SyncSender<String>>,
+    resp_rx: std::sync::mpsc::Receiver<Vec<SimCommand>>,
+    in_flight: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    child_handle: std::sync::Arc<std::sync::Mutex<Option<Child>>>,
     tick_stride: u64,
     last_sent: u64,
 }
@@ -650,15 +651,54 @@ impl ExternalProcessBot {
             .spawn()
             .map_err(|e| format!("Failed spawning external bot '{}': {e}", command_line))?;
 
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take().map(BufReader::new);
-        log::info!("Spawned ExternalProcessBot: {} (cwd={:?})", command_line, working_dir);
+        let mut stdin: ChildStdin = child.stdin.take().ok_or("Missing child stdin")?;
+        let mut stdout: BufReader<ChildStdout> =
+            BufReader::new(child.stdout.take().ok_or("Missing child stdout")?);
+        let child_handle = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let in_flight_bg = in_flight.clone();
+
+        let (req_tx, req_rx) = std::sync::mpsc::sync_channel::<String>(1);
+        let (resp_tx, resp_rx) = std::sync::mpsc::channel::<Vec<SimCommand>>();
+        let label = command_line.to_string();
+        let thread_label = label.clone();
+
+        std::thread::spawn(move || {
+            let mut line_buf = String::new();
+            while let Ok(obs_json) = req_rx.recv() {
+                if writeln!(stdin, "{obs_json}").is_err() || stdin.flush().is_err() {
+                    in_flight_bg.store(false, std::sync::atomic::Ordering::Release);
+                    break;
+                }
+                line_buf.clear();
+                match stdout.read_line(&mut line_buf) {
+                    Ok(0) | Err(_) => {
+                        in_flight_bg.store(false, std::sync::atomic::Ordering::Release);
+                        break;
+                    }
+                    Ok(_) => {
+                        if let Ok(cmds) = serde_json::from_str::<Vec<SimCommand>>(line_buf.trim()) {
+                            let _ = resp_tx.send(cmds);
+                        }
+                    }
+                }
+                in_flight_bg.store(false, std::sync::atomic::Ordering::Release);
+            }
+            log::info!("ExternalProcessBot worker exited: {thread_label}");
+        });
+
+        log::info!(
+            "Spawned async ExternalProcessBot: {} (cwd={:?})",
+            command_line,
+            working_dir
+        );
         Ok(Self {
-            label: command_line.to_string(),
-            child: Some(child),
-            stdin,
-            stdout,
-            tick_stride: 15, // Query external bot 2 times/sec (at 30Hz sim) for crisp perf
+            label,
+            req_tx: Some(req_tx),
+            resp_rx,
+            in_flight,
+            child_handle,
+            tick_stride: 15,
             last_sent: 0,
         })
     }
@@ -666,8 +706,11 @@ impl ExternalProcessBot {
 
 impl Drop for ExternalProcessBot {
     fn drop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
+        self.req_tx.take();
+        if let Ok(mut guard) = self.child_handle.lock() {
+            if let Some(mut c) = guard.take() {
+                let _ = c.kill();
+            }
         }
     }
 }
@@ -683,24 +726,29 @@ impl BotController for ExternalProcessBot {
         _registry: &DataRegistry,
         out_cmds: &mut Vec<SimCommand>,
     ) {
+        // 1. Non-blocking drain of any completed command batches from the worker thread!
+        while let Ok(mut cmds) = self.resp_rx.try_recv() {
+            out_cmds.append(&mut cmds);
+        }
+
+        // 2. If worker is idle & stride reached, dispatch latest observation asynchronously
         if obs.tick.saturating_sub(self.last_sent) < self.tick_stride {
+            return;
+        }
+        if self.in_flight.load(std::sync::atomic::Ordering::Acquire) {
+            // Bot is still thinking — skip without blocking main loop!
             return;
         }
         self.last_sent = obs.tick;
 
-        let (Some(stdin), Some(stdout)) = (self.stdin.as_mut(), self.stdout.as_mut()) else {
-            return;
-        };
-        let Ok(json_line) = serde_json::to_string(obs) else {
-            return;
-        };
-        if writeln!(stdin, "{json_line}").is_err() || stdin.flush().is_err() {
-            return;
-        }
-        let mut resp = String::new();
-        if stdout.read_line(&mut resp).is_ok() {
-            if let Ok(mut cmds) = serde_json::from_str::<Vec<SimCommand>>(resp.trim()) {
-                out_cmds.append(&mut cmds);
+        if let Some(tx) = &self.req_tx {
+            if let Ok(json_line) = serde_json::to_string(obs) {
+                self.in_flight
+                    .store(true, std::sync::atomic::Ordering::Release);
+                if tx.try_send(json_line).is_err() {
+                    self.in_flight
+                        .store(false, std::sync::atomic::Ordering::Release);
+                }
             }
         }
     }

@@ -1,12 +1,13 @@
 use glam::Vec2;
 use ironfront_core::{FactionId, MAX_FACTIONS};
+use serde::{Deserialize, Serialize};
 
 pub const FOG_UNEXPLORED: u8 = 0;
 pub const FOG_EXPLORED: u8 = 1;
 pub const FOG_VISIBLE: u8 = 2;
 
 /// Fast half-resolution per-faction Fog of War grid (supports up to 10 factions).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FogGrid {
     pub width: usize,
     pub height: usize,

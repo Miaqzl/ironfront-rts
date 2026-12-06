@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glam::Vec2;
-use ironfront_core::{FactionId, UnitBranch};
+use ironfront_core::{FactionId, SimCommand, StartingForcePreset, UnitBranch};
 use ironfront_data::DataRegistry;
-use ironfront_sim::SimWorld;
+use ironfront_sim::{ReplayInitConfig, ReplayPlayback, SimWorld};
 
 #[test]
 fn verify_roster_and_10k_unit_performance() {
@@ -60,4 +60,71 @@ fn verify_roster_and_10k_unit_performance() {
         world.metrics.projectile_count,
         world.metrics.interceptions_total
     );
+}
+
+#[test]
+fn verify_save_load_and_deterministic_replay() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("load TOML registry");
+
+    let mut world = SimWorld::new(120, 120, 999);
+    world.init_config = ReplayInitConfig {
+        map_cfg: ironfront_core::MapGenConfig {
+            width: 120,
+            height: 120,
+            seed: 999,
+            ..Default::default()
+        },
+        starting_force: StartingForcePreset::SkirmishForce,
+        ..Default::default()
+    };
+    world.setup_match_with_preset(
+        &registry,
+        &[(FactionId::PLAYER, 0), (FactionId::ENEMY, 1)],
+        StartingForcePreset::SkirmishForce,
+        Some(FactionId::PLAYER),
+    );
+    world.set_bot(FactionId::ENEMY, None);
+
+    // Issue a real player Move command at tick 5 and run 60 ticks
+    for t in 0..60 {
+        if t == 5 {
+            let p_units: Vec<_> = (0..world.units.len())
+                .filter(|&i| world.units.alive[i] && world.units.faction[i] == FactionId::PLAYER)
+                .map(|i| world.units.unit_id(i))
+                .collect();
+            world.apply_commands(
+                &[SimCommand::Move {
+                    faction: FactionId::PLAYER,
+                    units: p_units,
+                    target: Vec2::new(2000.0, 2000.0),
+                    attack_move: true,
+                }],
+                &registry,
+            );
+        }
+        world.step(&registry, 1.0 / 30.0);
+    }
+
+    // 1. Test SaveGame JSON round-trip
+    let sg = world.to_save_game("test_save");
+    let sg_json = serde_json::to_string(&sg).expect("serialize save");
+    let sg_back: ironfront_sim::SaveGame = serde_json::from_str(&sg_json).expect("deserialize save");
+    let loaded = SimWorld::from_save_game(sg_back);
+    assert_eq!(loaded.tick, world.tick);
+    assert_eq!(loaded.units.alive_count, world.units.alive_count);
+    assert!((loaded.credits(FactionId::PLAYER) - world.credits(FactionId::PLAYER)).abs() < 0.01);
+
+    // 2. Test Deterministic Replay JSON round-trip & playback match
+    let rep = world.to_replay_file("test_replay");
+    let rep_json = serde_json::to_string(&rep).expect("serialize replay");
+    let rep_back: ironfront_sim::ReplayFile =
+        serde_json::from_str(&rep_json).expect("deserialize replay");
+    let (mut pb, mut rep_world) = ReplayPlayback::start(rep_back, &registry);
+    while !pb.is_finished(&rep_world) {
+        pb.step_tick(&mut rep_world, &registry, 1.0 / 30.0);
+    }
+    assert_eq!(rep_world.tick, world.tick);
+    assert_eq!(rep_world.units.alive_count, world.units.alive_count);
+    assert!((rep_world.credits(FactionId::PLAYER) - world.credits(FactionId::PLAYER)).abs() < 0.01);
 }

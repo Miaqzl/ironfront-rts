@@ -4,9 +4,12 @@
 *.pdb
 *.exe
 
-# Generated runtime caches & local user settings
+# Generated runtime caches, local user settings, saves & replays
 assets/sprites/unit_atlas.png
 user_settings.toml
+settings.toml
+/saves/
+/replays/
 *.log
 
 # Python bot caches

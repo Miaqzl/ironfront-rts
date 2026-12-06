@@ -2,11 +2,12 @@ use glam::Vec2;
 use ironfront_core::{
     CustomMapArchetype, MapGenConfig, MapPreset, MovementDomain, TerrainType, MAX_FACTIONS,
 };
+use serde::{Deserialize, Serialize};
 
 pub const TILE_SIZE: f32 = 32.0;
 
 /// Multi-biome, 3-tier vertical RTS map (Lower Deep Sea / Ground Plains / Upper Highlands & Ramps).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameMap {
     pub width: usize,
     pub height: usize,
