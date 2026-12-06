@@ -37,3 +37,32 @@ can_hit_sea = true
 can_hit_air = false
 turret_turn_rate = 0.0
 muzzle_offset = 12.0
+trail_effect = "shell_trail"
+
+[[attachments]]
+name = "port_wing_strobe"
+shape_color = [1.0, 0.22, 0.18, 0.95]
+offset = [-4.0, -19.0]
+size = [3.6, 3.6]
+mode = "blink"
+blink_freq = 1.2
+blink_phase = 0.0
+
+[[attachments]]
+name = "starboard_wing_strobe"
+shape_color = [0.22, 1.0, 0.36, 0.95]
+offset = [-4.0, 19.0]
+size = [3.6, 3.6]
+mode = "blink"
+blink_freq = 1.2
+blink_phase = 0.5
+
+[[emitters]]
+name = "wing_damage_smoke"
+offset = [-6.0, 8.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.16
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 1.1

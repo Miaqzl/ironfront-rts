@@ -624,10 +624,11 @@ impl IronfrontApp {
                 } else {
                     self.world.step(&self.registry, FIXED_DT);
                 }
-                self.vfx.consume_events(&self.world.vfx_events);
+                self.vfx.consume_events(&self.world.vfx_events, &self.registry);
                 if self.screen == AppScreen::InGame {
                     self.audio.consume_vfx_events(
                         &self.world.vfx_events,
+                        &self.registry,
                         self.camera.pos,
                         self.camera.zoom,
                     );
@@ -635,6 +636,13 @@ impl IronfrontApp {
                 self.sim_accum -= FIXED_DT;
                 steps += 1;
             }
+            self.vfx.update_unit_emitters_and_trails(
+                &self.world,
+                &self.registry,
+                &self.camera,
+                self.fog_perspective,
+                dt * self.sim_speed,
+            );
             self.vfx.update(dt * self.sim_speed);
         }
 
@@ -790,6 +798,7 @@ impl IronfrontApp {
             show_health_bars: self.settings.show_health_bars,
             show_shield_rings: self.settings.show_shield_rings,
             attack_range_mode: self.settings.attack_range_mode,
+            show_mount_gizmos: self.screen == AppScreen::InGame && self.hud_state.show_mount_gizmos,
             fog_perspective: if self.screen == AppScreen::InGame {
                 self.fog_perspective
             } else {
@@ -1061,6 +1070,21 @@ impl IronfrontApp {
                     self.menu_state.report_open = !self.menu_state.report_open;
                     self.audio.play_ui(SfxKind::UiClick);
                 }
+                HudAction::ToggleMountGizmos => {
+                    self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
+                    self.audio.play_ui(SfxKind::UiClick);
+                }
+                HudAction::HotReloadAssets => {
+                    if let Ok(reg) = DataRegistry::load_from_dir(&self.assets_dir) {
+                        self.registry = reg;
+                    }
+                    if let Ok(atl) = SpriteAtlas::build_or_load(&self.assets_dir) {
+                        self.atlas = atl;
+                        self.rebuild_renderer_if_ready();
+                    }
+                    self.audio.reload_from_dir(&self.assets_dir);
+                    self.audio.play_ui(SfxKind::OrderAck);
+                }
                 HudAction::SetSpeed(s) => self.sim_speed = s,
                 HudAction::CycleFogPerspective => {
                     self.fog_perspective = match self.fog_perspective {
@@ -1168,7 +1192,12 @@ impl IronfrontApp {
     fn handle_hotkey(&mut self, code: KeyCode) {
         // Handle key rebinding in Settings panel
         if let Some(target) = self.menu_state.rebinding {
-            if code == KeyCode::Escape {
+            if code == KeyCode::F9 && self.screen == AppScreen::InGame {
+            self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
+            self.audio.play_ui(SfxKind::UiClick);
+            return;
+        }
+        if code == KeyCode::Escape {
                 self.menu_state.rebinding = None;
                 return;
             }
@@ -1187,12 +1216,22 @@ impl IronfrontApp {
         }
 
         if self.screen == AppScreen::MainMenu {
-            if code == KeyCode::Escape {
+            if code == KeyCode::F9 && self.screen == AppScreen::InGame {
+            self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
+            self.audio.play_ui(SfxKind::UiClick);
+            return;
+        }
+        if code == KeyCode::Escape {
                 self.menu_state.sub_panel = MenuSubPanel::None;
             }
             return;
         }
 
+        if code == KeyCode::F9 && self.screen == AppScreen::InGame {
+            self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
+            self.audio.play_ui(SfxKind::UiClick);
+            return;
+        }
         if code == KeyCode::Escape {
             if self.placing_building.is_some() || self.attack_move_armed {
                 self.placing_building = None;

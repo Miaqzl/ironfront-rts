@@ -38,3 +38,32 @@ turret_fixed = true
 firing_arc_deg = 28.0
 turret_turn_rate = 0.0
 muzzle_offset = 14.0
+trail_effect = "missile_trail"
+
+[[attachments]]
+name = "port_nav_light"
+shape_color = [1.0, 0.22, 0.18, 0.95]
+offset = [-3.0, -13.0]
+size = [3.2, 3.2]
+mode = "blink"
+blink_freq = 1.5
+blink_phase = 0.0
+
+[[attachments]]
+name = "starboard_nav_light"
+shape_color = [0.22, 1.0, 0.36, 0.95]
+offset = [-3.0, 13.0]
+size = [3.2, 3.2]
+mode = "blink"
+blink_freq = 1.5
+blink_phase = 0.5
+
+[[emitters]]
+name = "engine_damage_smoke"
+offset = [-10.0, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.14
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 0.85

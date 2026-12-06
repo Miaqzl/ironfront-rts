@@ -41,3 +41,25 @@ can_hit_air = false
 turret_turn_rate = 2.4
 muzzle_points = [[10.0, -5.5], [10.0, -1.8], [10.0, 1.8], [10.0, 5.5]]
 muzzle_flash_scale = 1.1
+recoil_distance = 2.0
+trail_effect = "missile_trail"
+
+[[emitters]]
+name = "rear_exhaust"
+offset = [-14.0, -4.0]
+trigger = "moving"
+min_speed = 8.0
+interval = 0.20
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 0.8
+
+[[emitters]]
+name = "damage_smoke"
+offset = [0.0, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.24
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 0.95

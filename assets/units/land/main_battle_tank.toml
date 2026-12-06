@@ -36,3 +36,59 @@ can_hit_air = false
 turret_turn_rate = 3.5
 muzzle_points = [[19.0, 0.0]]
 muzzle_flash_scale = 1.25
+recoil_distance = 4.2
+recoil_recover_speed = 13.0
+hull_kick = 1.3
+eject_casing_offset = [-3.0, 5.0]
+casing_effect = "brass_casing"
+trail_effect = "shell_trail"
+
+# Twin rear radiator grille exhaust emitters (diesel puffs while driving, warm heat shimmer while idling!)
+[[emitters]]
+name = "rear_radiator_left"
+offset = [-15.0, -5.5]
+trigger = "moving"
+min_speed = 8.0
+interval = 0.16
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 0.85
+
+[[emitters]]
+name = "rear_radiator_right"
+offset = [-15.0, 5.5]
+trigger = "moving"
+min_speed = 8.0
+interval = 0.16
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 0.85
+
+[[emitters]]
+name = "engine_idle_heat"
+offset = [-13.0, 0.0]
+trigger = "idle"
+interval = 0.42
+dir_angle_deg = 180.0
+effect = "heat_vent"
+scale = 0.9
+
+[[emitters]]
+name = "hull_damage_smoke"
+offset = [-4.0, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.22
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 1.0
+
+[[emitters]]
+name = "hull_damage_sparks"
+offset = [2.0, 2.0]
+trigger = "damaged_below"
+hp_threshold = 0.28
+interval = 0.35
+dir_angle_deg = 0.0
+effect = "damage_sparks"
+scale = 0.9

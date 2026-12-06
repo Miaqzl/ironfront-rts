@@ -1,0 +1,13 @@
+id = "railgun_vent"
+shape = "soft_circle"
+color_start = [0.75, 0.92, 1.0, 0.42]
+color_end = [0.88, 0.96, 1.0, 0.0]
+size = [4.5, 4.5]
+grow = 14.0
+speed = 24.0
+speed_jitter = 8.0
+spread_deg = 36.0
+life = 0.42
+life_jitter = 0.10
+count = 2
+decal = false

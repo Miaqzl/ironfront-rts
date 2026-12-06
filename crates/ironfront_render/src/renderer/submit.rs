@@ -1,7 +1,7 @@
 use glam::Vec2;
 use ironfront_assets::SpriteAtlas;
 use ironfront_core::{angle_to_vec2, MovementDomain};
-use ironfront_data::{AttackRangeMode, DataRegistry, ProjectileKind};
+use ironfront_data::{AttachmentMode, AttackRangeMode, DataRegistry, ProjectileKind};
 use ironfront_sim::{SimWorld, FOG_EXPLORED, FOG_VISIBLE};
 
 use crate::camera::Camera2D;
@@ -259,21 +259,30 @@ impl WorldRenderer {
                 if comp < 0.99 {
                     team_col[3] *= 0.35 + comp * 0.55; // Semi-transparent blueprint under construction
                 }
-                // Animate treads & walking legs using movement phase!
-                let frame_odd = ((world.units.anim_phase[idx] as u32) & 1) == 1;
-                let sprite_key = if frame_odd {
-                    def.sprite_move_key.as_deref().unwrap_or(&def.sprite_key)
+                // Animate treads & walking legs (supports multi-frame `sprite_move_frames` OR 2-frame `sprite_move_key`!)
+                let sprite_key = if !def.sprite_move_frames.is_empty() {
+                    let fidx = (world.units.anim_phase[idx] as usize) % def.sprite_move_frames.len();
+                    def.sprite_move_frames[fidx].as_str()
                 } else {
-                    &def.sprite_key
+                    let frame_odd = ((world.units.anim_phase[idx] as u32) & 1) == 1;
+                    if frame_odd {
+                        def.sprite_move_key.as_deref().unwrap_or(&def.sprite_key)
+                    } else {
+                        &def.sprite_key
+                    }
                 };
                 let base_uv = atlas.uv(sprite_key);
 
-                // Dynamic altitude lift & shadow separation for taking-off / flying aircraft!
+                // Dynamic altitude lift, hull recoil kickback & shadow separation!
                 let alt = world.units.altitude[idx];
                 let alt_scale = 1.0 + (alt / 180.0).min(0.22);
                 let size = [def.visual_size * alt_scale, def.visual_size * alt_scale];
                 let heading = world.units.heading[idx];
-                let draw_pos = pos + Vec2::new(0.0, -alt * 0.35);
+                let hull_fwd = angle_to_vec2(heading);
+                let hull_right = Vec2::new(-hull_fwd.y, hull_fwd.x);
+                let hull_kick = world.units.hull_recoil.get(idx).copied().unwrap_or(0.0);
+                let kick_dir = angle_to_vec2(world.units.turret_angle[idx]);
+                let draw_pos = pos + Vec2::new(0.0, -alt * 0.35) - kick_dir * hull_kick;
 
                 // 1) Crisp altitude-aware drop shadow
                 let shadow_off = if is_air {
@@ -300,12 +309,9 @@ impl WorldRenderer {
                     team_color: team_col,
                 });
 
-                // 3) Independent rotating turret(s) — supports BOTH legacy single turret AND sorted multi-turrets!
+                // 3) Independent rotating turret(s) with smooth cannon recoil kickback!
                 let has_weapon_turrets = def.weapons.iter().any(|w| w.turret_sprite_key.is_some());
                 if has_weapon_turrets {
-                    let hull_fwd = angle_to_vec2(heading);
-                    let hull_right = Vec2::new(-hull_fwd.y, hull_fwd.x);
-                    // Sort turret indices by explicit `render_order` so modders control exact layering!
                     let mut order_indices: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
                     let w_cnt = def.weapons.len().min(8);
                     order_indices[..w_cnt].sort_by_key(|&wi| def.weapons[wi].render_order);
@@ -319,18 +325,23 @@ impl WorldRenderer {
                             break;
                         }
                         let tuv = atlas.uv(tkey);
-                        let tangle = if wi == 0 {
-                            world.units.turret_angle[idx]
+                        let (tangle, recoil) = if wi == 0 {
+                            (
+                                world.units.turret_angle[idx],
+                                world.units.turret_recoil.get(idx).copied().unwrap_or(0.0),
+                            )
                         } else {
                             world
                                 .units
                                 .extra_turrets[idx]
                                 .get(wi - 1)
-                                .map_or(heading, |e| e.angle)
+                                .map_or((heading, 0.0), |e| (e.angle, e.recoil))
                         };
+                        let tfwd = angle_to_vec2(tangle);
                         let mpos = draw_pos
                             + hull_fwd * (w.mount_offset[0] * alt_scale)
-                            + hull_right * (w.mount_offset[1] * alt_scale);
+                            + hull_right * (w.mount_offset[1] * alt_scale)
+                            - tfwd * recoil;
                         let ts = [size[0] * w.turret_scale, size[1] * w.turret_scale];
                         self.sprite_scratch.push(SpriteInstance {
                             pos: mpos.to_array(),
@@ -349,14 +360,100 @@ impl WorldRenderer {
                     } else {
                         world.units.turret_angle[idx]
                     };
+                    let recoil = world.units.turret_recoil.get(idx).copied().unwrap_or(0.0);
+                    let tpos = draw_pos - angle_to_vec2(tangle) * recoil;
                     self.sprite_scratch.push(SpriteInstance {
-                        pos: draw_pos.to_array(),
+                        pos: tpos.to_array(),
                         size,
                         angle: tangle,
                         uv_min: tuv.uv_min,
                         uv_max: tuv.uv_max,
                         team_color: team_col,
                     });
+                }
+
+                // 3b) Data-driven Mechanical & Lighting Attachments (Spinning radars, Blinking wingtip nav lights, Damage overlays!)
+                if !def.attachments.is_empty() && comp >= 0.99 && camera.zoom >= 0.35 {
+                    let eff_max_hp = world.units.effective_max_hp(idx, def).max(1.0);
+                    let hp_ratio = world.units.hp[idx] / eff_max_hp;
+                    for att in &def.attachments {
+                        if att.mode == AttachmentMode::DamageOverlay && hp_ratio >= att.hp_threshold {
+                            continue;
+                        }
+                        let mut alpha_scale = 1.0f32;
+                        if att.mode == AttachmentMode::Blink {
+                            let cycle = (self.elapsed * att.blink_freq + att.blink_phase).fract();
+                            if cycle > 0.32 {
+                                continue;
+                            }
+                            alpha_scale = (1.0 - cycle / 0.32).clamp(0.25, 1.0);
+                        }
+                        let (base_p, base_a) = if let Some(ti) = att.attach_to_turret {
+                            let m_off = def
+                                .weapons
+                                .get(ti)
+                                .map_or([0.0, 0.0], |w| w.mount_offset);
+                            let tang = if ti == 0 {
+                                world.units.turret_angle[idx]
+                            } else {
+                                world
+                                    .units
+                                    .extra_turrets[idx]
+                                    .get(ti - 1)
+                                    .map_or(heading, |e| e.angle)
+                            };
+                            let tf = angle_to_vec2(tang);
+                            let tr = Vec2::new(-tf.y, tf.x);
+                            let mp = draw_pos
+                                + hull_fwd * (m_off[0] * alt_scale)
+                                + hull_right * (m_off[1] * alt_scale);
+                            (
+                                mp + tf * (att.offset[0] * alt_scale)
+                                    + tr * (att.offset[1] * alt_scale),
+                                tang,
+                            )
+                        } else {
+                            (
+                                draw_pos
+                                    + hull_fwd * (att.offset[0] * alt_scale)
+                                    + hull_right * (att.offset[1] * alt_scale),
+                                heading,
+                            )
+                        };
+                        let final_ang = if att.mode == AttachmentMode::Spin {
+                            base_a + self.elapsed * att.spin_speed + (idx as f32 * 0.7)
+                        } else {
+                            base_a
+                        };
+                        let asz = [att.size[0] * alt_scale, att.size[1] * alt_scale];
+                        if let Some(skey) = &att.sprite_key {
+                            if self.sprite_scratch.len() < MAX_SPRITES {
+                                let auv = atlas.uv(skey);
+                                let mut tc = team_col;
+                                tc[3] *= alpha_scale;
+                                self.sprite_scratch.push(SpriteInstance {
+                                    pos: base_p.to_array(),
+                                    size: asz,
+                                    angle: final_ang,
+                                    uv_min: auv.uv_min,
+                                    uv_max: auv.uv_max,
+                                    team_color: tc,
+                                });
+                            }
+                        } else if let Some(mut col) = att.shape_color {
+                            if self.overlay_scratch.len() < MAX_SHAPES {
+                                col[3] *= alpha_scale;
+                                let shape_kind = if att.mode == AttachmentMode::Spin { 2 } else { 0 };
+                                self.overlay_scratch.push(ShapeInstance {
+                                    pos: base_p.to_array(),
+                                    size: asz,
+                                    angle: final_ang,
+                                    kind: shape_kind,
+                                    color: col,
+                                });
+                            }
+                        }
+                    }
                 }
 
                 // Weapon charge-up glow orb (e.g. Railgun / Siege Cannon warming up!)
@@ -740,6 +837,141 @@ impl WorldRenderer {
                         angle: 0.0,
                         kind: 5,
                         color: border_col,
+                    });
+                }
+            }
+        }
+
+        // G. F9 Modder Mount-Point Gizmo Overlay (renders cleanly ON TOP of selected units!)
+        if overlay.show_mount_gizmos {
+            let pip = (4.5 / camera.zoom).clamp(2.2, 7.0);
+            let lw = (1.4 / camera.zoom).clamp(0.8, 2.5);
+            for &uid in overlay.selected_units.iter().take(4) {
+                let Some(idx) = world.units.resolve(uid) else {
+                    continue;
+                };
+                if self.overlay_scratch.len() + 48 >= MAX_SHAPES {
+                    break;
+                }
+                let def = registry.get(world.units.def_id[idx]);
+                let pos = world.units.pos[idx];
+                let alt = world.units.altitude[idx];
+                let draw_pos = pos + Vec2::new(0.0, -alt * 0.35);
+                let heading = world.units.heading[idx];
+                let fwd = angle_to_vec2(heading);
+                let right = Vec2::new(-fwd.y, fwd.x);
+
+                // 1) White Forward Axis (+X) & Lateral Axis (+Y)
+                self.overlay_scratch.push(ShapeInstance {
+                    pos: (draw_pos + fwd * (def.visual_size * 0.35)).to_array(),
+                    size: [def.visual_size * 0.70, lw],
+                    angle: heading,
+                    kind: 2,
+                    color: [1.0, 1.0, 1.0, 0.85],
+                });
+                self.overlay_scratch.push(ShapeInstance {
+                    pos: (draw_pos + right * (def.visual_size * 0.22)).to_array(),
+                    size: [def.visual_size * 0.44, lw],
+                    angle: heading + std::f32::consts::FRAC_PI_2,
+                    kind: 2,
+                    color: [0.75, 0.75, 0.75, 0.55],
+                });
+
+                // 2) Gold Diamonds = Turret mount_offset pivots; Red Pips = Muzzle points
+                for (wi, w) in def.weapons.iter().enumerate() {
+                    let mpos = draw_pos + fwd * w.mount_offset[0] + right * w.mount_offset[1];
+                    let tang = if wi == 0 {
+                        world.units.turret_angle[idx]
+                    } else {
+                        world
+                            .units
+                            .extra_turrets[idx]
+                            .get(wi - 1)
+                            .map_or(heading, |e| e.angle)
+                    };
+                    let tf = angle_to_vec2(tang);
+                    let tr = Vec2::new(-tf.y, tf.x);
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: mpos.to_array(),
+                        size: [pip * 1.4, pip * 1.4],
+                        angle: 0.785,
+                        kind: 2,
+                        color: [1.0, 0.84, 0.15, 0.96],
+                    });
+                    let muzzles = if w.muzzle_points.is_empty() {
+                        vec![[w.muzzle_offset, 0.0]]
+                    } else {
+                        w.muzzle_points.clone()
+                    };
+                    for [mf, ml] in muzzles {
+                        let mp = mpos + tf * mf + tr * ml;
+                        self.overlay_scratch.push(ShapeInstance {
+                            pos: mp.to_array(),
+                            size: [pip, pip],
+                            angle: 0.0,
+                            kind: 0,
+                            color: [1.0, 0.22, 0.20, 0.98],
+                        });
+                    }
+                    if let Some([ef, el]) = w.eject_casing_offset {
+                        let ep = mpos + tf * ef + tr * el;
+                        self.overlay_scratch.push(ShapeInstance {
+                            pos: ep.to_array(),
+                            size: [pip * 0.9, pip * 0.9],
+                            angle: 0.0,
+                            kind: 2,
+                            color: [1.0, 0.65, 0.20, 0.92],
+                        });
+                    }
+                }
+
+                // 3) Cyan Crosses + Direction Arrows = [[emitters]]
+                for em in &def.emitters {
+                    let (epos, eang) = if let Some(ti) = em.attach_to_turret {
+                        let mo = def.weapons.get(ti).map_or([0.0, 0.0], |w| w.mount_offset);
+                        let tang = if ti == 0 {
+                            world.units.turret_angle[idx]
+                        } else {
+                            world
+                                .units
+                                .extra_turrets[idx]
+                                .get(ti - 1)
+                                .map_or(heading, |e| e.angle)
+                        };
+                        let tf = angle_to_vec2(tang);
+                        let tr = Vec2::new(-tf.y, tf.x);
+                        let mp = draw_pos + fwd * mo[0] + right * mo[1];
+                        (mp + tf * em.offset[0] + tr * em.offset[1], tang)
+                    } else {
+                        (draw_pos + fwd * em.offset[0] + right * em.offset[1], heading)
+                    };
+                    let dir_a = eang + em.dir_angle_deg.to_radians();
+                    let dv = angle_to_vec2(dir_a);
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: epos.to_array(),
+                        size: [pip * 1.1, pip * 1.1],
+                        angle: 0.0,
+                        kind: 1,
+                        color: [0.22, 0.94, 1.0, 0.96],
+                    });
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: (epos + dv * (pip * 1.3)).to_array(),
+                        size: [pip * 2.2, lw],
+                        angle: dir_a,
+                        kind: 2,
+                        color: [0.22, 0.94, 1.0, 0.85],
+                    });
+                }
+
+                // 4) Emerald Squares = [[attachments]]
+                for att in &def.attachments {
+                    let apos = draw_pos + fwd * att.offset[0] + right * att.offset[1];
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: apos.to_array(),
+                        size: [pip * 1.1, pip * 1.1],
+                        angle: 0.0,
+                        kind: 2,
+                        color: [0.25, 0.98, 0.45, 0.95],
                     });
                 }
             }

@@ -128,3 +128,139 @@ fn verify_save_load_and_deterministic_replay() {
     assert_eq!(rep_world.units.alive_count, world.units.alive_count);
     assert!((rep_world.credits(FactionId::PLAYER) - world.credits(FactionId::PLAYER)).abs() < 0.01);
 }
+
+#[test]
+fn verify_modder_detail_engine_and_grid_snap() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("load TOML registry");
+
+    // 1. Verify official effect templates loaded & all TOML references are valid (zero dangling ids!)
+    assert!(
+        registry.effect_count() >= 10,
+        "Expected >= 10 official effects, got {}",
+        registry.effect_count()
+    );
+    for def in registry.all() {
+        for em in &def.emitters {
+            assert!(
+                registry.effect(&em.effect).is_some(),
+                "Unit '{}' emitter '{}' references missing effect '{}'",
+                def.id,
+                em.name,
+                em.effect
+            );
+        }
+        for w in &def.weapons {
+            if let Some(ref e) = w.casing_effect {
+                assert!(
+                    registry.effect(e).is_some(),
+                    "Unit '{}' weapon '{}' missing casing_effect '{}'",
+                    def.id,
+                    w.name,
+                    e
+                );
+            }
+            if let Some(ref e) = w.trail_effect {
+                assert!(
+                    registry.effect(e).is_some(),
+                    "Unit '{}' weapon '{}' missing trail_effect '{}'",
+                    def.id,
+                    w.name,
+                    e
+                );
+            }
+            if let Some(ref e) = w.impact_effect {
+                assert!(
+                    registry.effect(e).is_some(),
+                    "Unit '{}' weapon '{}' missing impact_effect '{}'",
+                    def.id,
+                    w.name,
+                    e
+                );
+            }
+        }
+    }
+
+    // 2. Verify tank recoil + hull_kick + casing ejection event on fire
+    let mbt_id = registry.find_id("main_battle_tank").expect("main_battle_tank");
+    let mbt_def = registry.get(mbt_id);
+    assert!(!mbt_def.emitters.is_empty(), "MBT should have exhaust/damage emitters");
+    assert!(mbt_def.weapons[0].recoil_distance > 0.0);
+    assert!(mbt_def.weapons[0].hull_kick > 0.0);
+    assert!(mbt_def.weapons[0].casing_effect.is_some());
+
+    let mut world = SimWorld::new(80, 80, 7);
+    let p_pos = world.map.find_nearest_passable(Vec2::new(400.0, 400.0), mbt_def.domain);
+    let shooter = world.units.spawn(mbt_id, &registry, FactionId::PLAYER, p_pos, 0.0);
+    let _target = world.units.spawn(mbt_id, &registry, FactionId::ENEMY, p_pos + Vec2::new(150.0, 0.0), std::f32::consts::PI);
+    let mut saw_recoil = false;
+    let mut saw_casing = false;
+    for _ in 0..45 {
+        world.step(&registry, 1.0 / 30.0);
+        if world.units.turret_recoil[shooter.index as usize] > 0.1
+            && world.units.hull_recoil[shooter.index as usize] > 0.05
+        {
+            saw_recoil = true;
+        }
+        for ev in &world.vfx_events {
+            if matches!(
+                ev,
+                ironfront_sim::VfxEvent::NamedEffect {
+                    slot: ironfront_sim::NamedEffectSlot::Casing,
+                    ..
+                }
+            ) {
+                saw_casing = true;
+            }
+        }
+    }
+    assert!(saw_recoil, "Expected MBT firing to trigger turret & hull recoil");
+    assert!(saw_casing, "Expected MBT firing to emit brass casing VFX event");
+
+    // 3. Verify authoritative sim-side grid snapping & overlap rejection
+    let eng_id = registry.find_id("combat_engineer").expect("combat_engineer");
+    let ext_id = registry.find_id("resource_extractor").expect("resource_extractor");
+    world.faction_credits[FactionId::PLAYER.0 as usize] = 5000.0;
+    let build_base = world.map.find_nearest_passable(
+        Vec2::new(800.0, 800.0),
+        mbt_def.domain,
+    );
+    let eng = world.units.spawn(eng_id, &registry, FactionId::PLAYER, build_base, 0.0);
+    // Unaligned coordinates should snap to 32px grid for 2x2 building -> tile edge multiple of 32
+    let raw_pos = build_base + Vec2::new(13.7, -11.2);
+    world.apply_commands(
+        &[SimCommand::BuildStructure {
+            faction: FactionId::PLAYER,
+            builders: vec![eng],
+            def_id: ext_id,
+            pos: raw_pos,
+        }],
+        &registry,
+    );
+    let built: Vec<usize> = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == ext_id)
+        .collect();
+    assert_eq!(built.len(), 1, "First grid-snapped building should succeed");
+    let snapped = world.units.pos[built[0]];
+    assert!(
+        (snapped.x % 32.0).abs() < 0.001 && (snapped.y % 32.0).abs() < 0.001,
+        "2x2 building should snap cleanly to 32px grid intersection, got {snapped:?}"
+    );
+    // Second building on same tile must be rejected (anti-stacking for players & bots!)
+    world.apply_commands(
+        &[SimCommand::BuildStructure {
+            faction: FactionId::PLAYER,
+            builders: vec![eng],
+            def_id: ext_id,
+            pos: snapped + Vec2::new(5.0, -4.0),
+        }],
+        &registry,
+    );
+    let built_after: usize = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == ext_id)
+        .count();
+    assert_eq!(
+        built_after, 1,
+        "Overlapping BuildStructure on occupied tile must be rejected"
+    );
+}

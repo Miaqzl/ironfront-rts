@@ -36,3 +36,4 @@ can_hit_air = false
 can_hit_submerged = true
 turret_turn_rate = 0.0
 muzzle_offset = 16.0
+trail_effect = "torpedo_wake"

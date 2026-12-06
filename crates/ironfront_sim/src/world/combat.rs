@@ -6,7 +6,7 @@ use ironfront_core::{
 use ironfront_data::{BarrelFireMode, DataRegistry, MovementVfxKind, ProjectileKind, WeaponDef};
 use rayon::prelude::*;
 
-use crate::events::VfxEvent;
+use crate::events::{NamedEffectSlot, VfxEvent};
 
 use super::{
     OrderKind, Projectile, SimWorld, UnitDecision, AIRBORNE_ALTITUDE_THRESHOLD,
@@ -360,6 +360,21 @@ impl SimWorld {
 
             self.units.heading[idx] = dec.desired_heading;
             self.units.turret_angle[idx] = dec.desired_turret;
+            // Smooth spring recovery for cannon recoil & hull kickback
+            if idx < self.units.turret_recoil.len() {
+                let rec_spd = def
+                    .weapons
+                    .first()
+                    .map_or(14.0, |w| w.recoil_recover_speed.max(1.0));
+                if self.units.turret_recoil[idx] > 0.0 {
+                    self.units.turret_recoil[idx] =
+                        (self.units.turret_recoil[idx] - rec_spd * dt).max(0.0);
+                }
+                if self.units.hull_recoil[idx] > 0.0 {
+                    self.units.hull_recoil[idx] =
+                        (self.units.hull_recoil[idx] - rec_spd * 0.75 * dt).max(0.0);
+                }
+            }
             if dec.unreachable {
                 if self.units.order[idx] == OrderKind::Patrol {
                     let cur = self.units.patrol_cursor[idx];
@@ -509,7 +524,15 @@ impl SimWorld {
                         weapon.burst_count
                     };
                     let cursor = self.units.barrel_cursor[idx];
-                    self.fire_weapon_mount(idx, weapon, mount_world, fire_angle, tidx, tpos, cursor, shots);
+                    self.fire_weapon_mount(idx, 0, weapon, mount_world, fire_angle, tidx, tpos, cursor, shots);
+                    if idx < self.units.turret_recoil.len() {
+                        if weapon.recoil_distance > 0.0 {
+                            self.units.turret_recoil[idx] = weapon.recoil_distance;
+                        }
+                        if weapon.hull_kick > 0.0 {
+                            self.units.hull_recoil[idx] = weapon.hull_kick;
+                        }
+                    }
                     let next_cursor = cursor.wrapping_add(shots);
                     self.units.barrel_cursor[idx] = next_cursor;
 
@@ -548,6 +571,13 @@ impl SimWorld {
                     if self.units.extra_turrets[idx][extra_idx].cooldown > 0.0 {
                         self.units.extra_turrets[idx][extra_idx].cooldown =
                             (self.units.extra_turrets[idx][extra_idx].cooldown - dt).max(0.0);
+                    }
+                    if self.units.extra_turrets[idx][extra_idx].recoil > 0.0 {
+                        self.units.extra_turrets[idx][extra_idx].recoil = (self.units.extra_turrets
+                            [idx][extra_idx]
+                            .recoil
+                            - weapon.recoil_recover_speed.max(1.0) * dt)
+                            .max(0.0);
                     }
                     let mount_world = self.units.pos[idx]
                         + hull_fwd * weapon.mount_offset[0]
@@ -605,6 +635,7 @@ impl SimWorld {
                                 let cursor = self.units.extra_turrets[idx][extra_idx].barrel_cursor;
                                 self.fire_weapon_mount(
                                     idx,
+                                    w_i as u8,
                                     weapon,
                                     mount_world,
                                     new_ang,
@@ -613,6 +644,14 @@ impl SimWorld {
                                     cursor,
                                     shots,
                                 );
+                                if weapon.recoil_distance > 0.0 {
+                                    self.units.extra_turrets[idx][extra_idx].recoil =
+                                        weapon.recoil_distance;
+                                }
+                                if weapon.hull_kick > 0.0 && idx < self.units.hull_recoil.len() {
+                                    self.units.hull_recoil[idx] =
+                                        self.units.hull_recoil[idx].max(weapon.hull_kick);
+                                }
                                 let next_cursor = cursor.wrapping_add(shots);
                                 self.units.extra_turrets[idx][extra_idx].barrel_cursor = next_cursor;
                                 let seq_len = if !weapon.barrel_fire_order.is_empty() {
@@ -649,6 +688,7 @@ impl SimWorld {
     fn fire_weapon_mount(
         &mut self,
         idx: usize,
+        weapon_idx: u8,
         weapon: &WeaponDef,
         mount_world: Vec2,
         fire_angle: f32,
@@ -661,6 +701,7 @@ impl SimWorld {
         let right = Vec2::new(-fwd.y, fwd.x);
         let target_uid = self.units.unit_id(tidx);
         let source_uid = self.units.unit_id(idx);
+        let source_def = self.units.def_id[idx];
         let proj_size = weapon
             .projectile_size
             .unwrap_or_else(|| default_caliber_size(weapon.projectile_kind));
@@ -676,7 +717,26 @@ impl SimWorld {
                     angle: fire_angle,
                     kind: weapon.projectile_kind,
                     scale: weapon.muzzle_flash_scale,
+                    def_id: source_def,
+                    weapon_idx,
                 });
+                if let Some([ef, el]) = weapon.eject_casing_offset {
+                    let eject_pos = mount_world + fwd * ef + right * el;
+                    let eject_ang = fire_angle
+                        + if el >= 0.0 {
+                            std::f32::consts::FRAC_PI_2 + 0.35
+                        } else {
+                            -(std::f32::consts::FRAC_PI_2 + 0.35)
+                        };
+                    self.vfx_events.push(VfxEvent::NamedEffect {
+                        pos: eject_pos,
+                        angle: eject_ang,
+                        def_id: source_def,
+                        weapon_idx,
+                        slot: NamedEffectSlot::Casing,
+                        scale: 1.0,
+                    });
+                }
             }
 
             let spread = if weapon.burst_spread > 0.0 {
@@ -708,6 +768,8 @@ impl SimWorld {
                 alive: true,
                 faction: self.units.faction[idx],
                 source_unit: source_uid,
+                source_def,
+                weapon_idx,
                 pos: muzzle_pos,
                 prev_pos: muzzle_pos,
                 vel,
@@ -800,6 +862,8 @@ impl SimWorld {
             Vec2,
             FactionId,
             UnitId,
+            ironfront_core::UnitDefId,
+            u8,
             f32,
             f32,
             f32,
@@ -828,6 +892,8 @@ impl SimWorld {
                         p.pos,
                         p.faction,
                         p.source_unit,
+                        p.source_def,
+                        p.weapon_idx,
                         p.damage,
                         p.armor_pen,
                         p.shield_pierce,
@@ -864,6 +930,8 @@ impl SimWorld {
                     p.pos,
                     p.faction,
                     p.source_unit,
+                    p.source_def,
+                    p.weapon_idx,
                     p.damage,
                     p.armor_pen,
                     p.shield_pierce,
@@ -879,6 +947,8 @@ impl SimWorld {
             pos,
             src_faction,
             source_unit,
+            source_def,
+            weapon_idx,
             damage,
             armor_pen,
             shield_pierce,
@@ -888,6 +958,28 @@ impl SimWorld {
             direct_idx,
         ) in hits
         {
+            if let Some(w) = registry.get(source_def).weapons.get(weapon_idx as usize) {
+                if self.vfx_events.len() < 8000 {
+                    if w.impact_effect.is_some() {
+                        self.vfx_events.push(VfxEvent::NamedEffect {
+                            pos,
+                            angle: 0.0,
+                            def_id: source_def,
+                            weapon_idx,
+                            slot: NamedEffectSlot::Impact,
+                            scale: 1.0,
+                        });
+                    }
+                    if w.sfx_impact.is_some() {
+                        self.vfx_events.push(VfxEvent::CustomSfx {
+                            pos,
+                            def_id: source_def,
+                            weapon_idx,
+                            is_death: false,
+                        });
+                    }
+                }
+            }
             if splash > 1.0 {
                 let mut victims = Vec::new();
                 self.unit_grid.query_radius(pos, splash, |uidx| {
@@ -1068,6 +1160,14 @@ impl SimWorld {
                     radius: exp_r,
                     on_water,
                 });
+                if def.sfx_death.is_some() {
+                    self.vfx_events.push(VfxEvent::CustomSfx {
+                        pos: target_pos,
+                        def_id: self.units.def_id[target_idx],
+                        weapon_idx: 0,
+                        is_death: true,
+                    });
+                }
             }
         }
     }

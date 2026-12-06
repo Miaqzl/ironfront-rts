@@ -1,0 +1,13 @@
+id = "heat_vent"
+shape = "soft_circle"
+color_start = [0.85, 0.88, 0.90, 0.20]
+color_end = [0.92, 0.95, 0.98, 0.0]
+size = [3.6, 3.6]
+grow = 7.5
+speed = 8.0
+speed_jitter = 3.0
+spread_deg = 32.0
+life = 0.55
+life_jitter = 0.12
+count = 1
+decal = false

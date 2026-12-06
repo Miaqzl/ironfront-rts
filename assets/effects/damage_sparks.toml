@@ -1,0 +1,13 @@
+id = "damage_sparks"
+shape = "soft_circle"
+color_start = [1.0, 0.72, 0.20, 0.95]
+color_end = [0.95, 0.26, 0.06, 0.0]
+size = [3.2, 3.2]
+grow = -1.5
+speed = 36.0
+speed_jitter = 18.0
+spread_deg = 160.0
+life = 0.32
+life_jitter = 0.10
+count = 2
+decal = false

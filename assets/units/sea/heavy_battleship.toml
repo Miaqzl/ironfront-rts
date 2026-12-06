@@ -49,6 +49,10 @@ can_hit_air = false
 turret_turn_rate = 2.2
 muzzle_points = [[16.0, -3.5], [16.0, 0.0], [16.0, 3.5]]
 muzzle_flash_scale = 1.55
+recoil_distance = 5.5
+recoil_recover_speed = 10.0
+hull_kick = 1.4
+trail_effect = "shell_trail"
 
 # Rear Triple 406mm Main Turret (mounted on stern barbette, independent targeting!)
 [[weapons]]
@@ -80,6 +84,10 @@ can_hit_air = false
 turret_turn_rate = 2.2
 muzzle_points = [[16.0, -3.5], [16.0, 0.0], [16.0, 3.5]]
 muzzle_flash_scale = 1.55
+recoil_distance = 5.5
+recoil_recover_speed = 10.0
+hull_kick = 1.4
+trail_effect = "shell_trail"
 
 # Independent Midship Anti-Air Autocannon Turret (sits on top of bridge, targets aircraft!)
 [[weapons]]
@@ -105,3 +113,67 @@ can_hit_air = true
 turret_turn_rate = 6.0
 muzzle_points = [[9.0, -1.8], [9.0, 1.8]]
 muzzle_flash_scale = 0.70
+
+# ── 舰桥旋转搜索雷达 & 双烟囱排烟 / 战损起火 ──
+[[attachments]]
+name = "bridge_radar"
+offset = [4.0, 0.0]
+size = [9.5, 2.0]
+render_order = 4
+mode = "spin"
+spin_speed = 2.3
+shape_color = [0.78, 0.82, 0.86, 0.92]
+
+[[emitters]]
+name = "funnel_port_exhaust"
+offset = [-4.5, -2.5]
+trigger = "moving"
+min_speed = 6.0
+interval = 0.24
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 1.25
+min_zoom = 0.40
+
+[[emitters]]
+name = "funnel_starboard_exhaust"
+offset = [-4.5, 2.5]
+trigger = "moving"
+min_speed = 6.0
+interval = 0.24
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 1.25
+min_zoom = 0.40
+
+[[emitters]]
+name = "boiler_idle_vent"
+offset = [-4.5, 0.0]
+trigger = "idle"
+interval = 0.55
+dir_angle_deg = 180.0
+effect = "heat_vent"
+scale = 1.15
+min_zoom = 0.55
+
+[[emitters]]
+name = "hull_damage_smoke"
+offset = [2.0, -1.5]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.22
+dir_angle_deg = 155.0
+effect = "damage_smoke"
+scale = 1.35
+min_zoom = 0.30
+
+[[emitters]]
+name = "hull_damage_sparks"
+offset = [-2.0, 2.0]
+trigger = "damaged_below"
+hp_threshold = 0.30
+interval = 0.28
+dir_angle_deg = 0.0
+effect = "damage_sparks"
+scale = 1.25
+min_zoom = 0.35

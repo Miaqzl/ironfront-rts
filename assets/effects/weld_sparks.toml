@@ -1,0 +1,13 @@
+id = "weld_sparks"
+shape = "soft_circle"
+color_start = [1.0, 0.88, 0.42, 0.96]
+color_end = [1.0, 0.48, 0.12, 0.0]
+size = [2.8, 2.8]
+grow = -1.2
+speed = 44.0
+speed_jitter = 22.0
+spread_deg = 180.0
+life = 0.28
+life_jitter = 0.10
+count = 3
+decal = false

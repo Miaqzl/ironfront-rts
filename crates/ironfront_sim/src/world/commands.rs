@@ -1,5 +1,8 @@
+use glam::Vec2;
 use ironfront_core::{MovementDomain, SimCommand, UnitId};
 use ironfront_data::DataRegistry;
+
+use crate::map::TILE_SIZE;
 
 use super::{OrderKind, SimWorld};
 
@@ -154,7 +157,41 @@ impl SimWorld {
                     let def = registry.get(*def_id);
                     let fidx = faction.0 as usize;
                     if fidx < self.faction_credits.len() && self.faction_credits[fidx] >= def.cost {
-                        let valid_pos = self.map.find_nearest_passable(*pos, def.domain);
+                        // Unified sim-side grid snapping + footprint overlap check (prevents Bot building stacking!)
+                        let fp = def.effective_footprint_tiles(TILE_SIZE);
+                        let sx = if fp[0] % 2 == 1 {
+                            (pos.x / TILE_SIZE).floor() * TILE_SIZE + TILE_SIZE * 0.5
+                        } else {
+                            (pos.x / TILE_SIZE).round() * TILE_SIZE
+                        };
+                        let sy = if fp[1] % 2 == 1 {
+                            (pos.y / TILE_SIZE).floor() * TILE_SIZE + TILE_SIZE * 0.5
+                        } else {
+                            (pos.y / TILE_SIZE).round() * TILE_SIZE
+                        };
+                        let snapped = Vec2::new(sx, sy);
+                        let valid_pos = if self.map.is_passable_world(snapped, def.domain) {
+                            snapped
+                        } else {
+                            self.map.find_nearest_passable(snapped, def.domain)
+                        };
+                        let mut overlaps_building = false;
+                        for b_i in 0..self.units.len() {
+                            if !self.units.alive[b_i] {
+                                continue;
+                            }
+                            let odef = registry.get(self.units.def_id[b_i]);
+                            if odef.is_building {
+                                let min_d = (def.radius + odef.radius) * 0.88;
+                                if self.units.pos[b_i].distance_squared(valid_pos) < min_d * min_d {
+                                    overlaps_building = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if overlaps_building {
+                            continue;
+                        }
                         self.faction_credits[fidx] -= def.cost;
                         self.faction_stats[fidx].credits_spent += def.cost as f64;
                         self.faction_stats[fidx].buildings_built += 1;

@@ -39,3 +39,46 @@ can_hit_sea = true
 can_hit_air = true
 turret_turn_rate = 0.0
 muzzle_offset = 14.0
+trail_effect = "missile_trail"
+
+# ── 翼尖红绿航行灯 & 尾梁白闪灯 + 战损黑烟 ──
+[[attachments]]
+name = "port_nav_light"
+offset = [-1.5, -11.5]
+size = [3.2, 3.2]
+render_order = 4
+mode = "blink"
+blink_freq = 1.4
+blink_phase = 0.0
+shape_color = [1.0, 0.22, 0.18, 0.95]
+
+[[attachments]]
+name = "starboard_nav_light"
+offset = [-1.5, 11.5]
+size = [3.2, 3.2]
+render_order = 4
+mode = "blink"
+blink_freq = 1.4
+blink_phase = 0.5
+shape_color = [0.22, 1.0, 0.38, 0.95]
+
+[[attachments]]
+name = "tail_strobe"
+offset = [-14.0, 0.0]
+size = [2.8, 2.8]
+render_order = 4
+mode = "blink"
+blink_freq = 2.0
+blink_phase = 0.25
+shape_color = [0.95, 0.97, 1.0, 0.9]
+
+[[emitters]]
+name = "engine_damage_smoke"
+offset = [-3.0, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.18
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 0.95
+min_zoom = 0.30

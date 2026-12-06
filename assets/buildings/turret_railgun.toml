@@ -36,3 +36,25 @@ can_hit_air = false
 turret_turn_rate = 2.6
 muzzle_points = [[24.0, 0.0]]
 muzzle_flash_scale = 1.65
+recoil_distance = 6.0
+recoil_recover_speed = 9.0
+
+[[emitters]]
+name = "capacitor_vent_left"
+offset = [-4.0, -7.0]
+attach_to_turret = 0
+trigger = "charging"
+interval = 0.14
+dir_angle_deg = -110.0
+effect = "railgun_vent"
+scale = 0.85
+
+[[emitters]]
+name = "capacitor_vent_right"
+offset = [-4.0, 7.0]
+attach_to_turret = 0
+trigger = "charging"
+interval = 0.14
+dir_angle_deg = 110.0
+effect = "railgun_vent"
+scale = 0.85

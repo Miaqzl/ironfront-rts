@@ -55,6 +55,8 @@ pub struct RenderOverlayState<'a> {
     pub show_health_bars: bool,
     pub show_shield_rings: bool,
     pub attack_range_mode: AttackRangeMode,
+    /// When true (F9 Modder Gizmo), draws mount pivots, muzzle points, emitter ports & attachment anchors on selected units!
+    pub show_mount_gizmos: bool,
     /// `Some(faction)` enables Fog of War from that faction's perspective; `None` = God View (Spectator).
     pub fog_perspective: Option<FactionId>,
 }

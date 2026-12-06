@@ -27,6 +27,10 @@ pub struct Projectile {
     pub alive: bool,
     pub faction: FactionId,
     pub source_unit: UnitId,
+    #[serde(default)]
+    pub source_def: UnitDefId,
+    #[serde(default)]
+    pub weapon_idx: u8,
     pub pos: Vec2,
     pub prev_pos: Vec2,
     pub vel: Vec2,

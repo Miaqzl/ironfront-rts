@@ -1,0 +1,13 @@
+id = "missile_trail"
+shape = "soft_circle"
+color_start = [0.94, 0.94, 0.92, 0.45]
+color_end = [0.78, 0.78, 0.78, 0.0]
+size = [3.6, 3.6]
+grow = 9.0
+speed = 8.0
+speed_jitter = 4.0
+spread_deg = 20.0
+life = 0.50
+life_jitter = 0.12
+count = 1
+decal = false

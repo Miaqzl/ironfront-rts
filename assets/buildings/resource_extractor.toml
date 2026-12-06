@@ -16,3 +16,34 @@ radius = 20.0
 sight_range = 200.0
 sprite_key = "resource_extractor"
 visual_size = 44.0
+
+# ── 旋转钻机转子 & 工业排热口 + 战损冒烟 ──
+[[attachments]]
+name = "extractor_rotor"
+offset = [0.0, 0.0]
+size = [13.0, 2.8]
+render_order = 3
+mode = "spin"
+spin_speed = 3.1
+shape_color = [0.68, 0.73, 0.78, 0.90]
+
+[[emitters]]
+name = "extractor_exhaust"
+offset = [-9.5, 7.5]
+trigger = "always"
+interval = 0.45
+dir_angle_deg = 150.0
+effect = "heat_vent"
+scale = 0.95
+min_zoom = 0.55
+
+[[emitters]]
+name = "extractor_damage_smoke"
+offset = [3.0, -4.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.25
+dir_angle_deg = 130.0
+effect = "damage_smoke"
+scale = 1.05
+min_zoom = 0.30

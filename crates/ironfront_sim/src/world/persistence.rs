@@ -185,7 +185,14 @@ impl SimWorld {
         }
     }
 
-    pub fn from_save_game(save: SaveGame) -> Self {
+    pub fn from_save_game(mut save: SaveGame) -> Self {
+        let ulen = save.units.alive.len();
+        if save.units.turret_recoil.len() < ulen {
+            save.units.turret_recoil.resize(ulen, 0.0);
+        }
+        if save.units.hull_recoil.len() < ulen {
+            save.units.hull_recoil.resize(ulen, 0.0);
+        }
         let ww = save.map.world_width();
         let wh = save.map.world_height();
         let bots: [Option<Box<dyn BotController>>; MAX_FACTIONS] = std::array::from_fn(|_| None);

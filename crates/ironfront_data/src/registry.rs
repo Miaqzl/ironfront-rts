@@ -4,15 +4,17 @@ use std::path::Path;
 use ironfront_core::UnitDefId;
 use rustc_hash::FxHashMap;
 
-use crate::UnitDef;
+use crate::{EffectTemplate, UnitDef};
 
-/// Immutable runtime registry of all unit & building definitions loaded from TOML files.
+/// Immutable runtime registry of all unit, building, and VFX effect definitions loaded from TOML files.
 #[derive(Debug, Default)]
 pub struct DataRegistry {
     defs: Vec<UnitDef>,
     by_name: FxHashMap<String, UnitDefId>,
     /// Resolved production indices (parallel to `defs[i].can_produce`).
     resolved_production: Vec<Vec<UnitDefId>>,
+    /// Reusable VFX templates loaded from `assets/effects/*.toml`.
+    effects: FxHashMap<String, EffectTemplate>,
 }
 
 impl DataRegistry {
@@ -55,8 +57,32 @@ impl DataRegistry {
             })
             .collect();
 
-        log::info!("Loaded {} unit & building definitions.", registry.defs.len());
+        // Load reusable VFX templates from `assets/effects/*.toml`
+        let fx_dir = assets_dir.join("effects");
+        if fx_dir.exists() {
+            let mut raw_fx = Vec::new();
+            collect_effect_defs(&fx_dir, &mut raw_fx)?;
+            for fx in raw_fx {
+                registry.effects.insert(fx.id.clone(), fx);
+            }
+        }
+
+        log::info!(
+            "Loaded {} unit/building defs and {} VFX effect templates.",
+            registry.defs.len(),
+            registry.effects.len()
+        );
         Ok(registry)
+    }
+
+    #[inline]
+    pub fn effect(&self, id: &str) -> Option<&EffectTemplate> {
+        self.effects.get(id)
+    }
+
+    #[inline]
+    pub fn effect_count(&self) -> usize {
+        self.effects.len()
     }
 
     #[inline]
@@ -106,6 +132,27 @@ fn collect_toml_defs(dir: &Path, out: &mut Vec<UnitDef>) -> Result<(), String> {
             let def: UnitDef = toml::from_str(&text)
                 .map_err(|e| format!("Failed parsing TOML {:?}: {e}", path))?;
             out.push(def);
+        }
+    }
+    Ok(())
+}
+
+fn collect_effect_defs(dir: &Path, out: &mut Vec<EffectTemplate>) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("Failed reading {:?}: {e}", dir))?;
+    let mut paths: Vec<_> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    paths.sort();
+
+    for path in paths {
+        if path.is_dir() {
+            collect_effect_defs(&path, out)?;
+        } else if path.extension().and_then(|s| s.to_str()) == Some("toml") {
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("Failed reading {:?}: {e}", path))?;
+            let fx: EffectTemplate = toml::from_str(&text)
+                .map_err(|e| format!("Failed parsing effect TOML {:?}: {e}", path))?;
+            out.push(fx);
         }
     }
     Ok(())

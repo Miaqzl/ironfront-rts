@@ -2,7 +2,7 @@ use glam::Vec2;
 use ironfront_core::{FactionId, UnitDefId, MAX_FACTIONS};
 use ironfront_data::DataRegistry;
 
-use crate::events::VfxEvent;
+use crate::events::{NamedEffectSlot, VfxEvent};
 
 use super::{OrderKind, ShieldAura, SimWorld};
 
@@ -185,6 +185,16 @@ impl SimWorld {
                     to: self.units.pos[tidx],
                     is_repair,
                 });
+                if !is_repair && self.tick % 4 == 0 {
+                    self.vfx_events.push(VfxEvent::NamedEffect {
+                        pos: self.units.pos[tidx],
+                        angle: 0.0,
+                        def_id: self.units.def_id[tidx],
+                        weapon_idx: 0,
+                        slot: NamedEffectSlot::WeldSparks,
+                        scale: 1.0,
+                    });
+                }
             }
         }
 

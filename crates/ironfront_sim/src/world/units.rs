@@ -26,6 +26,8 @@ pub struct ExtraTurretState {
     pub cooldown: f32,
     pub charge: f32,
     pub barrel_cursor: u8,
+    #[serde(default)]
+    pub recoil: f32,
 }
 
 /// Structure-of-Arrays (SoA) storage for 10,000+ units & buildings.
@@ -40,6 +42,10 @@ pub struct UnitStore {
     pub vel: Vec<Vec2>,
     pub heading: Vec<f32>,
     pub turret_angle: Vec<f32>,
+    #[serde(default)]
+    pub turret_recoil: Vec<f32>,
+    #[serde(default)]
+    pub hull_recoil: Vec<f32>,
     pub extra_turrets: Vec<Vec<ExtraTurretState>>,
     pub altitude: Vec<f32>,
     pub flight_state: Vec<FlightState>,
@@ -86,6 +92,8 @@ impl UnitStore {
             vel: Vec::with_capacity(cap),
             heading: Vec::with_capacity(cap),
             turret_angle: Vec::with_capacity(cap),
+            turret_recoil: Vec::with_capacity(cap),
+            hull_recoil: Vec::with_capacity(cap),
             extra_turrets: Vec::with_capacity(cap),
             altitude: Vec::with_capacity(cap),
             flight_state: Vec::with_capacity(cap),
@@ -202,6 +210,10 @@ impl UnitStore {
             self.vel[idx] = Vec2::ZERO;
             self.heading[idx] = heading;
             self.turret_angle[idx] = heading;
+            if idx < self.turret_recoil.len() {
+                self.turret_recoil[idx] = 0.0;
+                self.hull_recoil[idx] = 0.0;
+            }
             self.extra_turrets[idx].clear();
             for _ in 1..def.weapons.len() {
                 self.extra_turrets[idx].push(ExtraTurretState {
@@ -209,6 +221,7 @@ impl UnitStore {
                     cooldown: 0.0,
                     charge: 0.0,
                     barrel_cursor: 0,
+                    recoil: 0.0,
                 });
             }
             self.altitude[idx] = 0.0;
@@ -246,6 +259,8 @@ impl UnitStore {
             self.vel.push(Vec2::ZERO);
             self.heading.push(heading);
             self.turret_angle.push(heading);
+            self.turret_recoil.push(0.0);
+            self.hull_recoil.push(0.0);
             let mut extras = Vec::new();
             for _ in 1..def.weapons.len() {
                 extras.push(ExtraTurretState {
@@ -253,6 +268,7 @@ impl UnitStore {
                     cooldown: 0.0,
                     charge: 0.0,
                     barrel_cursor: 0,
+                    recoil: 0.0,
                 });
             }
             self.extra_turrets.push(extras);

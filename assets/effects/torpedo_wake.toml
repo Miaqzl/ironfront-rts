@@ -1,0 +1,13 @@
+id = "torpedo_wake"
+shape = "ring"
+color_start = [0.76, 0.94, 1.0, 0.40]
+color_end = [0.60, 0.85, 1.0, 0.0]
+size = [3.0, 3.0]
+grow = 6.0
+speed = 3.0
+speed_jitter = 2.0
+spread_deg = 25.0
+life = 0.75
+life_jitter = 0.15
+count = 1
+decal = true

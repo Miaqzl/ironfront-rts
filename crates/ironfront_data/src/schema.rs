@@ -1,6 +1,8 @@
 use ironfront_core::{LayerId, MovementDomain, UnitBranch};
 use serde::{Deserialize, Serialize};
 
+use crate::effects::{AttachmentDef, EmitterDef};
+
 /// Armor classes for tactical rock-paper-scissors & armor penetration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -180,6 +182,33 @@ pub struct WeaponDef {
     /// Visual muzzle flash scale (matched to gun caliber).
     #[serde(default = "default_flash_scale")]
     pub muzzle_flash_scale: f32,
+    /// Turret/gun barrel kickback distance in world units on firing (adds weighty tactile feedback!).
+    #[serde(default)]
+    pub recoil_distance: f32,
+    /// Recoil spring recovery speed in world units/sec (default 14.0).
+    #[serde(default = "default_recoil_recover")]
+    pub recoil_recover_speed: f32,
+    /// Subtle chassis kickback impulse when firing heavy cannons (world units).
+    #[serde(default)]
+    pub hull_kick: f32,
+    /// Optional local `[forward, lateral]` breech port for ejecting spent brass shell casings!
+    #[serde(default)]
+    pub eject_casing_offset: Option<[f32; 2]>,
+    /// Effect template id for ejected shell casings (defaults to `"brass_casing"`).
+    #[serde(default)]
+    pub casing_effect: Option<String>,
+    /// Optional in-flight projectile smoke/bubble trail effect id from `assets/effects/*.toml`.
+    #[serde(default)]
+    pub trail_effect: Option<String>,
+    /// Optional custom impact burst effect id from `assets/effects/*.toml`.
+    #[serde(default)]
+    pub impact_effect: Option<String>,
+    /// Optional custom audio clip filename stem from `assets/audio/` played when firing.
+    #[serde(default)]
+    pub sfx_fire: Option<String>,
+    /// Optional custom audio clip filename stem played on impact.
+    #[serde(default)]
+    pub sfx_impact: Option<String>,
 }
 
 impl WeaponDef {
@@ -221,6 +250,10 @@ fn default_turret_turn() -> f32 {
 
 fn default_flash_scale() -> f32 {
     1.0
+}
+
+fn default_recoil_recover() -> f32 {
+    14.0
 }
 
 fn default_one_f32() -> f32 {
@@ -308,12 +341,25 @@ pub struct UnitDef {
     /// Optional second animation frame (e.g., moving tank treads / walking infantry).
     #[serde(default)]
     pub sprite_move_key: Option<String>,
+    /// Optional multi-frame movement animation sequence (supports 2, 4, 8+ frames cleanly!).
+    #[serde(default)]
+    pub sprite_move_frames: Vec<String>,
     #[serde(default)]
     pub turret_sprite_key: Option<String>,
     /// World display size in world units — independent of source PNG pixel resolution!
     pub visual_size: f32,
     #[serde(default)]
     pub vfx_kind: MovementVfxKind,
+    /// Optional custom death/explosion sound clip stem from `assets/audio/`.
+    #[serde(default)]
+    pub sfx_death: Option<String>,
+
+    /// Data-driven mount-point particle emitters (exhaust grilles, heat vents, damage smoke/sparks!).
+    #[serde(default)]
+    pub emitters: Vec<EmitterDef>,
+    /// Data-driven mechanical & lighting attachments (spinning radar dishes, blinking wingtip lights!).
+    #[serde(default)]
+    pub attachments: Vec<AttachmentDef>,
 
     // Weapons
     #[serde(default)]

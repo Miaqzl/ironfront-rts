@@ -9,6 +9,8 @@ pub enum HudAction {
     TogglePause,
     OpenMenu,
     OpenBattleReport,
+    ToggleMountGizmos,
+    HotReloadAssets,
     SetSpeed(f32),
     CycleFogPerspective,
     ArmPatrol,
@@ -29,6 +31,7 @@ pub enum HudAction {
 pub struct HudState {
     pub minimap_tex: Option<egui::TextureHandle>,
     pub show_debug_drawer: bool,
+    pub show_mount_gizmos: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,9 +126,85 @@ pub fn draw_hud(
                             actions.push(HudAction::ResetBattle);
                         }
                     });
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(state.show_mount_gizmos, "🔧 F9 挂点调试")
+                            .clicked()
+                        {
+                            actions.push(HudAction::ToggleMountGizmos);
+                        }
+                        if ui.button("🔄 热重载 TOML/特效/贴图").clicked() {
+                            actions.push(HudAction::HotReloadAssets);
+                        }
+                    });
                 });
             }
         });
+
+    // Optional F9 Modder Mount-Point Gizmo Inspector Window
+    if state.show_mount_gizmos {
+        egui::Window::new("🔧 Modder 挂点与特效调试器 (F9)")
+            .anchor(Align2::LEFT_BOTTOM, [8.0, -8.0])
+            .resizable(false)
+            .collapsible(false)
+            .default_width(340.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(Color32::WHITE, "─ 前向轴");
+                    ui.colored_label(Color32::from_rgb(255, 215, 40), "◆ 炮塔座");
+                    ui.colored_label(Color32::from_rgb(255, 65, 55), "● 炮口");
+                    ui.colored_label(Color32::from_rgb(55, 240, 255), "○ 发射器");
+                    ui.colored_label(Color32::from_rgb(65, 250, 115), "■ 附件");
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("🔄 热重载 TOML / 特效 / 贴图").clicked() {
+                        actions.push(HudAction::HotReloadAssets);
+                    }
+                    if ui.button("关闭 (F9)").clicked() {
+                        actions.push(HudAction::ToggleMountGizmos);
+                    }
+                });
+                ui.separator();
+                if let Some(idx) = selected.first().and_then(|&uid| world.units.resolve(uid)) {
+                    let def = registry.get(world.units.def_id[idx]);
+                    ui.strong(format!("{} ({}) | visual_size: {:.1}", def.display_name, def.id, def.visual_size));
+                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                        for (wi, w) in def.weapons.iter().enumerate() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "◆ 武器#{wi} {} mount:[{:.1},{:.1}] recoil:{:.1}",
+                                    w.name, w.mount_offset[0], w.mount_offset[1], w.recoil_distance
+                                ))
+                                .size(11.5)
+                                .color(Color32::from_rgb(255, 220, 100)),
+                            );
+                        }
+                        for em in &def.emitters {
+                            ui.label(
+                                RichText::new(format!(
+                                    "○ 发射器 {} offset:[{:.1},{:.1}] -> {} ({:?})",
+                                    em.name, em.offset[0], em.offset[1], em.effect, em.trigger
+                                ))
+                                .size(11.5)
+                                .color(Color32::from_rgb(90, 235, 255)),
+                            );
+                        }
+                        for att in &def.attachments {
+                            ui.label(
+                                RichText::new(format!(
+                                    "■ 附件 {} offset:[{:.1},{:.1}] ({:?})",
+                                    att.name, att.offset[0], att.offset[1], att.mode
+                                ))
+                                .size(11.5)
+                                .color(Color32::from_rgb(100, 245, 130)),
+                            );
+                        }
+                    });
+                } else {
+                    ui.label(RichText::new("请点击选中任意单位或建筑以查看其挂载点坐标。").color(Color32::GRAY));
+                }
+            });
+    }
 
     // 2. Crisp Green Credits Badge (Rusted-Warfare style, positioned cleanly left of top-right minimap!)
     let mm_sz = settings.minimap_size;

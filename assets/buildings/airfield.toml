@@ -22,3 +22,75 @@ radius = 26.0
 sight_range = 300.0
 sprite_key = "airfield"
 visual_size = 58.0
+
+# ── 塔台旋转空管雷达 & 跑道顺序引导频闪灯 ──
+[[attachments]]
+name = "atc_radar"
+offset = [-14.0, 15.0]
+size = [10.0, 2.2]
+render_order = 3
+mode = "spin"
+spin_speed = 2.2
+shape_color = [0.78, 0.84, 0.88, 0.92]
+
+[[attachments]]
+name = "runway_strobe_1"
+offset = [-18.0, -14.0]
+size = [3.6, 3.6]
+render_order = 3
+mode = "blink"
+blink_freq = 1.25
+blink_phase = 0.0
+shape_color = [1.0, 0.72, 0.18, 0.95]
+
+[[attachments]]
+name = "runway_strobe_2"
+offset = [-6.0, -14.0]
+size = [3.6, 3.6]
+render_order = 3
+mode = "blink"
+blink_freq = 1.25
+blink_phase = 0.25
+shape_color = [1.0, 0.72, 0.18, 0.95]
+
+[[attachments]]
+name = "runway_strobe_3"
+offset = [6.0, -14.0]
+size = [3.6, 3.6]
+render_order = 3
+mode = "blink"
+blink_freq = 1.25
+blink_phase = 0.50
+shape_color = [1.0, 0.72, 0.18, 0.95]
+
+[[attachments]]
+name = "runway_strobe_4"
+offset = [18.0, -14.0]
+size = [3.6, 3.6]
+render_order = 3
+mode = "blink"
+blink_freq = 1.25
+blink_phase = 0.75
+shape_color = [1.0, 0.72, 0.18, 0.95]
+
+[[emitters]]
+name = "hangar_damage_smoke"
+offset = [-8.0, 8.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.25
+dir_angle_deg = 135.0
+effect = "damage_smoke"
+scale = 1.25
+min_zoom = 0.30
+
+[[emitters]]
+name = "hangar_damage_sparks"
+offset = [6.0, 4.0]
+trigger = "damaged_below"
+hp_threshold = 0.30
+interval = 0.30
+dir_angle_deg = 0.0
+effect = "damage_sparks"
+scale = 1.1
+min_zoom = 0.35
