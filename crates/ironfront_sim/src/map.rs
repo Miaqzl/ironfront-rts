@@ -1,6 +1,6 @@
 use glam::Vec2;
 use ironfront_core::{
-    CustomMapArchetype, MapGenConfig, MapPreset, MovementDomain, TerrainType,
+    CustomMapArchetype, MapGenConfig, MapPreset, MovementDomain, TerrainType, MAX_FACTIONS,
 };
 
 pub const TILE_SIZE: f32 = 32.0;
@@ -15,6 +15,8 @@ pub struct GameMap {
     pub elevation: Vec<f32>,
     pub moisture: Vec<f32>,
     pub ramp_mask: Vec<f32>,
+    /// Guaranteed buildable, open spawn world coordinates for up to 10 factions.
+    pub spawn_points: [Vec2; MAX_FACTIONS],
 }
 
 impl GameMap {
@@ -305,6 +307,67 @@ impl GameMap {
             }
         }
 
+        // Resolve spawn points (official hand-crafted spawns OR user custom spawns)
+        let norm_spawns = if cfg.use_custom_spawns {
+            cfg.custom_spawns
+        } else {
+            preset.official_spawns()
+        };
+        let mut spawn_points = [Vec2::ZERO; MAX_FACTIONS];
+        let base_tile = if preset == MapPreset::FrozenFrontier {
+            TerrainType::Snow
+        } else {
+            TerrainType::Grass
+        };
+        for (i, &[su, sv]) in norm_spawns.iter().enumerate() {
+            let cu = su.clamp(0.08, 0.92);
+            let cv = sv.clamp(0.08, 0.92);
+            let stx = ((cu * wf) as usize).clamp(6, width.saturating_sub(7));
+            let sty = ((cv * hf) as usize).clamp(6, height.saturating_sub(7));
+            // Snap spawn point cleanly to tile center & flatten a guaranteed open 6-tile base plateau
+            spawn_points[i] = Vec2::new(
+                stx as f32 * TILE_SIZE + TILE_SIZE * 0.5,
+                sty as f32 * TILE_SIZE + TILE_SIZE * 0.5,
+            );
+            for dy in -6i32..=6 {
+                for dx in -6i32..=6 {
+                    let dist = (dx as f32).hypot(dy as f32);
+                    if dist > 6.5 {
+                        continue;
+                    }
+                    let nx = (stx as i32 + dx).clamp(0, width as i32 - 1) as usize;
+                    let ny = (sty as i32 + dy).clamp(0, height as i32 - 1) as usize;
+                    let idx = ny * width + nx;
+                    if dist <= 4.8 {
+                        elevation[idx] = 0.52;
+                        tiles[idx] = base_tile;
+                    } else if matches!(tiles[idx], TerrainType::Cliff) {
+                        elevation[idx] = 0.56;
+                        tiles[idx] = TerrainType::Ramp;
+                    }
+                }
+            }
+            // Carve a guaranteed passable ramp corridor toward map center if blocked by cliffs
+            let dir_x = width as f32 * 0.5 - stx as f32;
+            let dir_y = height as f32 * 0.5 - sty as f32;
+            let len = dir_x.hypot(dir_y).max(1.0);
+            for step in 5..=14 {
+                let cx = (stx as f32 + dir_x / len * step as f32).round() as i32;
+                let cy = (sty as f32 + dir_y / len * step as f32).round() as i32;
+                for oy in -1i32..=1 {
+                    for ox in -1i32..=1 {
+                        let nx = (cx + ox).clamp(0, width as i32 - 1) as usize;
+                        let ny = (cy + oy).clamp(0, height as i32 - 1) as usize;
+                        let idx = ny * width + nx;
+                        if tiles[idx] == TerrainType::Cliff {
+                            elevation[idx] = 0.56;
+                            tiles[idx] = TerrainType::Ramp;
+                        }
+                    }
+                }
+            }
+        }
+
         Self {
             width,
             height,
@@ -313,6 +376,7 @@ impl GameMap {
             elevation,
             moisture,
             ramp_mask,
+            spawn_points,
         }
     }
 

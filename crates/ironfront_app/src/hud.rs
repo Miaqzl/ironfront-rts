@@ -281,7 +281,7 @@ pub fn draw_hud(
             let def = registry.get(bdef);
             ui.colored_label(
                 Color32::from_rgb(95, 240, 110),
-                format!("建造: {} (左键放置/右键取消)", def.display_name),
+                format!("建造: {} (单击/拖拽一字连建 | Shift连续放置 | 右键取消)", def.display_name),
             );
             ui.separator();
         }
@@ -364,6 +364,16 @@ pub fn draw_hud(
             .color(Color32::from_rgb(150, 185, 210)),
         );
 
+        // Under-construction progress bar in Sidebar HUD
+        let comp = world.units.build_completion[first_idx];
+        if comp < 0.99 {
+            ui.add(
+                egui::ProgressBar::new(comp)
+                    .text(format!("建造进度: {:.0}%", comp * 100.0))
+                    .fill(Color32::from_rgb(230, 185, 50)),
+            );
+        }
+
         // Only show command / production / build buttons if the player has control over this unit!
         if !is_controllable {
             ui.label(
@@ -407,11 +417,19 @@ pub fn draw_hud(
         if !producible.is_empty() {
             ui.add_space(4.0);
             if def.is_building {
-                if !world.units.build_queue[first_idx].is_empty() {
-                    ui.label(
-                        RichText::new(format!("生产队列: {}", world.units.build_queue[first_idx].len()))
-                            .size(11.5)
-                            .color(Color32::from_rgb(245, 200, 75)),
+                if let Some(&front_pid) = world.units.build_queue[first_idx].front() {
+                    let pdef = registry.get(front_pid);
+                    let frac = (world.units.build_progress[first_idx] / pdef.build_time.max(0.1))
+                        .clamp(0.0, 1.0);
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .text(format!(
+                                "生产中: {} ({:.0}%) | 队列 {}",
+                                pdef.display_name,
+                                frac * 100.0,
+                                world.units.build_queue[first_idx].len()
+                            ))
+                            .fill(Color32::from_rgb(45, 195, 235)),
                     );
                 }
                 egui::Grid::new("prod_grid")

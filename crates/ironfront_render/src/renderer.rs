@@ -48,8 +48,8 @@ struct ShapeInstance {
 pub struct RenderOverlayState<'a> {
     pub selected_units: &'a [UnitId],
     pub drag_box_world: Option<(Vec2, Vec2)>,
-    /// `(center_world, radius, [width_tiles, height_tiles], valid)`
-    pub build_ghost: Option<(Vec2, f32, [u32; 2], bool)>,
+    /// Multi-ghost building placement preview: `(center_world, radius, [width_tiles, height_tiles], valid)`
+    pub build_ghosts: &'a [(Vec2, f32, [u32; 2], bool)],
     /// If > 0 while placing a building, draws tactical alignment grid lines around the cursor!
     pub build_grid_size: f32,
     pub show_health_bars: bool,
@@ -897,58 +897,87 @@ impl WorldRenderer {
                     0.0
                 };
                 if comp < 0.99 && self.overlay_scratch.len() + 2 < MAX_SHAPES {
-                    let bw = def.visual_size * 0.85;
-                    let by = draw_pos.y - def.visual_size * 0.56;
+                    let bw = def.visual_size.max(36.0) * 0.92;
+                    let by = draw_pos.y - def.visual_size * 0.58;
                     self.overlay_scratch.push(ShapeInstance {
                         pos: [draw_pos.x, by],
-                        size: [bw + 2.0, 5.0],
+                        size: [bw + 3.0, 6.5],
                         angle: 0.0,
                         kind: 2,
-                        color: [0.05, 0.06, 0.08, 0.85],
+                        color: [0.05, 0.06, 0.08, 0.92],
                     });
                     self.overlay_scratch.push(ShapeInstance {
                         pos: [draw_pos.x - bw * (1.0 - comp) * 0.5, by],
-                        size: [bw * comp, 3.0],
+                        size: [bw * comp, 4.0],
                         angle: 0.0,
                         kind: 2,
-                        color: [1.0, 0.82, 0.24, 0.95],
+                        color: [1.0, 0.84, 0.22, 0.98],
                     });
-                } else if overlay.show_health_bars
-                    && (hp_frac < 0.99 || (max_sh > 0.0 && sh_frac < 0.99))
-                    && camera.zoom > 0.35
-                    && self.overlay_scratch.len() + 3 < MAX_SHAPES
-                {
-                    let bw = def.visual_size * 0.78;
-                    let by = draw_pos.y - def.visual_size * 0.56;
-                    self.overlay_scratch.push(ShapeInstance {
-                        pos: [draw_pos.x, by],
-                        size: [bw + 2.0, 4.0],
-                        angle: 0.0,
-                        kind: 2,
-                        color: [0.05, 0.06, 0.08, 0.85],
-                    });
-                    let hp_col = if hp_frac > 0.5 {
-                        [0.24, 0.92, 0.36, 0.95]
-                    } else if hp_frac > 0.25 {
-                        [0.98, 0.78, 0.18, 0.95]
-                    } else {
-                        [0.96, 0.22, 0.20, 0.95]
-                    };
-                    self.overlay_scratch.push(ShapeInstance {
-                        pos: [draw_pos.x - bw * (1.0 - hp_frac) * 0.5, by],
-                        size: [bw * hp_frac, 2.5],
-                        angle: 0.0,
-                        kind: 2,
-                        color: hp_col,
-                    });
-                    if max_sh > 0.0 && sh_frac > 0.01 {
+                } else {
+                    // Factory production progress bar (bright cyan bar above active factories!)
+                    if def.is_building
+                        && !world.units.build_queue[idx].is_empty()
+                        && self.overlay_scratch.len() + 2 < MAX_SHAPES
+                    {
+                        if let Some(&front_def_id) = world.units.build_queue[idx].front() {
+                            let pdef = registry.get(front_def_id);
+                            let pfrac = (world.units.build_progress[idx] / pdef.build_time.max(0.1))
+                                .clamp(0.0, 1.0);
+                            let bw = def.visual_size.max(38.0) * 0.90;
+                            let by = draw_pos.y - def.visual_size * 0.60;
+                            self.overlay_scratch.push(ShapeInstance {
+                                pos: [draw_pos.x, by],
+                                size: [bw + 3.0, 6.0],
+                                angle: 0.0,
+                                kind: 2,
+                                color: [0.04, 0.08, 0.12, 0.90],
+                            });
+                            self.overlay_scratch.push(ShapeInstance {
+                                pos: [draw_pos.x - bw * (1.0 - pfrac) * 0.5, by],
+                                size: [bw * pfrac.max(0.03), 3.6],
+                                angle: 0.0,
+                                kind: 2,
+                                color: [0.22, 0.88, 1.0, 0.98],
+                            });
+                        }
+                    }
+                    if overlay.show_health_bars
+                        && (hp_frac < 0.99 || (max_sh > 0.0 && sh_frac < 0.99))
+                        && camera.zoom > 0.35
+                        && self.overlay_scratch.len() + 3 < MAX_SHAPES
+                    {
+                        let bw = def.visual_size * 0.78;
+                        let by = draw_pos.y - def.visual_size * 0.52;
                         self.overlay_scratch.push(ShapeInstance {
-                            pos: [draw_pos.x - bw * (1.0 - sh_frac) * 0.5, by - 3.5],
-                            size: [bw * sh_frac, 2.2],
+                            pos: [draw_pos.x, by],
+                            size: [bw + 2.0, 4.0],
                             angle: 0.0,
                             kind: 2,
-                            color: [0.25, 0.90, 1.0, 0.95],
+                            color: [0.05, 0.06, 0.08, 0.85],
                         });
+                        let hp_col = if hp_frac > 0.5 {
+                            [0.24, 0.92, 0.36, 0.95]
+                        } else if hp_frac > 0.25 {
+                            [0.98, 0.78, 0.18, 0.95]
+                        } else {
+                            [0.96, 0.22, 0.20, 0.95]
+                        };
+                        self.overlay_scratch.push(ShapeInstance {
+                            pos: [draw_pos.x - bw * (1.0 - hp_frac) * 0.5, by],
+                            size: [bw * hp_frac, 2.5],
+                            angle: 0.0,
+                            kind: 2,
+                            color: hp_col,
+                        });
+                        if max_sh > 0.0 && sh_frac > 0.01 {
+                            self.overlay_scratch.push(ShapeInstance {
+                                pos: [draw_pos.x - bw * (1.0 - sh_frac) * 0.5, by - 3.5],
+                                size: [bw * sh_frac, 2.2],
+                                angle: 0.0,
+                                kind: 2,
+                                color: [0.25, 0.90, 1.0, 0.95],
+                            });
+                        }
                     }
                 }
                 // Veterancy golden rank pips (1..3)
@@ -1056,33 +1085,56 @@ impl WorldRenderer {
             });
         }
 
-        // F. Box selection rectangle & building placement ghost
+        // F. Crisp Hollow Green Box-Selection Outline (Rusted Warfare style, zero muddy fill!)
         if let Some((a, b)) = overlay.drag_box_world {
-            let mid = (a + b) * 0.5;
-            let sz = (b - a).abs();
-            if self.overlay_scratch.len() < MAX_SHAPES {
+            let min_p = a.min(b);
+            let max_p = a.max(b);
+            let mid = (min_p + max_p) * 0.5;
+            let sz = max_p - min_p;
+            let bw = (1.5 / camera.zoom).clamp(0.9, 3.2);
+            let border_col = [0.20, 0.98, 0.44, 0.95];
+            if self.overlay_scratch.len() + 4 < MAX_SHAPES {
+                // Top & Bottom horizontal edges
                 self.overlay_scratch.push(ShapeInstance {
-                    pos: mid.to_array(),
-                    size: sz.to_array(),
+                    pos: [mid.x, min_p.y],
+                    size: [sz.x + bw, bw],
                     angle: 0.0,
                     kind: 2,
-                    color: [0.25, 0.88, 0.45, 0.18],
+                    color: border_col,
+                });
+                self.overlay_scratch.push(ShapeInstance {
+                    pos: [mid.x, max_p.y],
+                    size: [sz.x + bw, bw],
+                    angle: 0.0,
+                    kind: 2,
+                    color: border_col,
+                });
+                // Left & Right vertical edges
+                self.overlay_scratch.push(ShapeInstance {
+                    pos: [min_p.x, mid.y],
+                    size: [bw, sz.y + bw],
+                    angle: 0.0,
+                    kind: 2,
+                    color: border_col,
+                });
+                self.overlay_scratch.push(ShapeInstance {
+                    pos: [max_p.x, mid.y],
+                    size: [bw, sz.y + bw],
+                    angle: 0.0,
+                    kind: 2,
+                    color: border_col,
                 });
             }
         }
-        if let Some((gpos, radius, [fw, fh], valid)) = overlay.build_ghost {
-            let g = if overlay.build_grid_size >= 8.0 {
-                overlay.build_grid_size
-            } else {
-                32.0
-            };
-            // Draw crisp OCD alignment grid around the placement ghost when grid snapping is enabled!
-            if overlay.build_grid_size >= 8.0 && self.overlay_scratch.len() + 40 < MAX_SHAPES {
-                let span = g * 5.0;
-                let base_x = (gpos.x / g).floor() * g;
-                let base_y = (gpos.y / g).floor() * g;
+        // Multi-ghost grid-aligned building placement preview (supports drag-line row placement!)
+        if let Some(&(anchor_pos, _, _, _)) = overlay.build_ghosts.last() {
+            let g = overlay.build_grid_size.max(8.0);
+            if self.overlay_scratch.len() + 40 < MAX_SHAPES {
+                let span = g * 6.0;
+                let base_x = (anchor_pos.x / g).floor() * g;
+                let base_y = (anchor_pos.y / g).floor() * g;
                 let lw = (1.0 / camera.zoom).clamp(0.8, 2.2);
-                for k in -4..=5 {
+                for k in -5..=6 {
                     let gx = base_x + k as f32 * g;
                     let gy = base_y + k as f32 * g;
                     self.overlay_scratch.push(ShapeInstance {
@@ -1090,52 +1142,84 @@ impl WorldRenderer {
                         size: [lw, span * 2.0],
                         angle: 0.0,
                         kind: 2,
-                        color: [0.65, 0.90, 1.0, 0.22],
+                        color: [0.65, 0.90, 1.0, 0.20],
                     });
                     self.overlay_scratch.push(ShapeInstance {
                         pos: [base_x + g * 0.5, gy],
                         size: [span * 2.0, lw],
                         angle: 0.0,
                         kind: 2,
-                        color: [0.65, 0.90, 1.0, 0.22],
+                        color: [0.65, 0.90, 1.0, 0.20],
                     });
                 }
             }
-            // Draw exact W x H multi-tile footprint cells (green = valid, red = blocked/overlapping)!
-            let cell_col = if valid {
-                [0.20, 0.96, 0.44, 0.28]
-            } else {
-                [1.0, 0.22, 0.22, 0.34]
-            };
-            let foot_w = fw as f32 * g;
-            let foot_h = fh as f32 * g;
-            let start_x = gpos.x - foot_w * 0.5 + g * 0.5;
-            let start_y = gpos.y - foot_h * 0.5 + g * 0.5;
-            for ty in 0..fh.min(8) {
-                for tx in 0..fw.min(8) {
-                    if self.overlay_scratch.len() < MAX_SHAPES {
-                        self.overlay_scratch.push(ShapeInstance {
-                            pos: [start_x + tx as f32 * g, start_y + ty as f32 * g],
-                            size: [g - 2.0, g - 2.0],
-                            angle: 0.0,
-                            kind: 2,
-                            color: cell_col,
-                        });
+            for &(gpos, radius, [fw, fh], valid) in overlay.build_ghosts {
+                let cell_col = if valid {
+                    [0.18, 0.96, 0.42, 0.30]
+                } else {
+                    [1.0, 0.22, 0.22, 0.36]
+                };
+                let border_col = if valid {
+                    [0.24, 1.0, 0.46, 0.92]
+                } else {
+                    [1.0, 0.26, 0.26, 0.92]
+                };
+                let foot_w = fw as f32 * g;
+                let foot_h = fh as f32 * g;
+                let start_x = gpos.x - foot_w * 0.5 + g * 0.5;
+                let start_y = gpos.y - foot_h * 0.5 + g * 0.5;
+                for ty in 0..fh.min(8) {
+                    for tx in 0..fw.min(8) {
+                        if self.overlay_scratch.len() < MAX_SHAPES {
+                            self.overlay_scratch.push(ShapeInstance {
+                                pos: [start_x + tx as f32 * g, start_y + ty as f32 * g],
+                                size: [g - 2.0, g - 2.0],
+                                angle: 0.0,
+                                kind: 2,
+                                color: cell_col,
+                            });
+                        }
                     }
                 }
-            }
-            if self.overlay_scratch.len() < MAX_SHAPES {
-                self.overlay_scratch.push(ShapeInstance {
-                    pos: gpos.to_array(),
-                    size: [radius * 2.2, radius * 2.2],
-                    angle: 0.0,
-                    kind: 5,
-                    color: if valid {
-                        [0.25, 1.0, 0.45, 0.90]
-                    } else {
-                        [1.0, 0.25, 0.25, 0.90]
-                    },
-                });
+                // Crisp outer footprint frame
+                let bw = (1.5 / camera.zoom).clamp(1.0, 2.6);
+                if self.overlay_scratch.len() + 5 < MAX_SHAPES {
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: [gpos.x, gpos.y - foot_h * 0.5],
+                        size: [foot_w, bw],
+                        angle: 0.0,
+                        kind: 2,
+                        color: border_col,
+                    });
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: [gpos.x, gpos.y + foot_h * 0.5],
+                        size: [foot_w, bw],
+                        angle: 0.0,
+                        kind: 2,
+                        color: border_col,
+                    });
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: [gpos.x - foot_w * 0.5, gpos.y],
+                        size: [bw, foot_h],
+                        angle: 0.0,
+                        kind: 2,
+                        color: border_col,
+                    });
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: [gpos.x + foot_w * 0.5, gpos.y],
+                        size: [bw, foot_h],
+                        angle: 0.0,
+                        kind: 2,
+                        color: border_col,
+                    });
+                    self.overlay_scratch.push(ShapeInstance {
+                        pos: gpos.to_array(),
+                        size: [radius * 2.1, radius * 2.1],
+                        angle: 0.0,
+                        kind: 5,
+                        color: border_col,
+                    });
+                }
             }
         }
 

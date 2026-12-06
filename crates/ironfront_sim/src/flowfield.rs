@@ -18,6 +18,7 @@ pub struct FlowField {
     width: usize,
     height: usize,
     dirs: Vec<Vec2>,
+    dist: Vec<u32>,
     last_used_tick: u64,
 }
 
@@ -27,6 +28,13 @@ impl FlowField {
         let cx = tx.min(self.width - 1);
         let cy = ty.min(self.height - 1);
         self.dirs[cy * self.width + cx]
+    }
+
+    #[inline]
+    pub fn is_reachable(&self, tx: usize, ty: usize) -> bool {
+        let cx = tx.min(self.width - 1);
+        let cy = ty.min(self.height - 1);
+        self.dist[cy * self.width + cx] != u32::MAX
     }
 }
 
@@ -94,6 +102,24 @@ impl FlowFieldCache {
             goal_y: goal_tile.1 as u16,
         };
         self.fields.get(&key).map(|f| f.sample(curr_tile.0, curr_tile.1))
+    }
+
+    /// Returns true if a BFS flow field exists for `goal_tile` AND proves `curr_tile` has NO connected path to it.
+    #[inline]
+    pub fn is_unreachable(
+        &self,
+        domain: MovementDomain,
+        goal_tile: (usize, usize),
+        curr_tile: (usize, usize),
+    ) -> bool {
+        let key = FlowKey {
+            domain,
+            goal_x: goal_tile.0 as u16,
+            goal_y: goal_tile.1 as u16,
+        };
+        self.fields
+            .get(&key)
+            .map_or(false, |f| !f.is_reachable(curr_tile.0, curr_tile.1))
     }
 }
 
@@ -192,6 +218,7 @@ fn compute_flow_field(
         width: w,
         height: h,
         dirs,
+        dist,
         last_used_tick: tick,
     }
 }

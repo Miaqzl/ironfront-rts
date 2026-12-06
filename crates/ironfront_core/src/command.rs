@@ -1,7 +1,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use crate::{FactionId, UnitDefId, UnitId};
+use crate::{FactionId, UnitDefId, UnitId, MAX_FACTIONS};
 
 /// Official hand-crafted maps + Custom Procedural Seed map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -54,6 +54,97 @@ impl MapPreset {
             Self::OceanicIslands => "官方图: 群岛海战 (海空决战)",
             Self::FrozenFrontier => "官方图: 极地冻原 (雪原装甲会战)",
             Self::CustomSeed => "自定义种子地图 (自由调节参数)",
+        }
+    }
+
+    /// Hand-crafted, balanced, guaranteed-open normalized (0..1) spawn coordinates for up to 10 players.
+    /// Pair ordering: (P1, P2) are primary opposite corners/sides, then P3..P10 fill symmetrically.
+    pub fn official_spawns(self) -> [[f32; 2]; MAX_FACTIONS] {
+        match self {
+            Self::ArchipelagoStrait => [
+                [0.14, 0.14], // P1 NW Mainland
+                [0.86, 0.86], // P2 SE Mainland
+                [0.14, 0.44], // P3 W Coast
+                [0.86, 0.56], // P4 E Coast
+                [0.44, 0.14], // P5 N Coast
+                [0.56, 0.86], // P6 S Coast
+                [0.14, 0.76], // P7 SW Island
+                [0.86, 0.24], // P8 NE Island
+                [0.28, 0.28], // P9 NW Forward
+                [0.72, 0.72], // P10 SE Forward
+            ],
+            Self::TwinShores => [
+                [0.15, 0.22], // P1 West North
+                [0.85, 0.78], // P2 East South
+                [0.15, 0.78], // P3 West South
+                [0.85, 0.22], // P4 East North
+                [0.14, 0.50], // P5 West Mid
+                [0.86, 0.50], // P6 East Mid
+                [0.28, 0.16], // P7 NW Bridgehead
+                [0.72, 0.84], // P8 SE Bridgehead
+                [0.28, 0.84], // P9 SW Bridgehead
+                [0.72, 0.16], // P10 NE Bridgehead
+            ],
+            Self::UrbanCitadel => [
+                [0.14, 0.14],
+                [0.86, 0.86],
+                [0.86, 0.14],
+                [0.14, 0.86],
+                [0.50, 0.12],
+                [0.50, 0.88],
+                [0.12, 0.50],
+                [0.88, 0.50],
+                [0.24, 0.24],
+                [0.76, 0.76],
+            ],
+            Self::HighlandValleys => [
+                [0.15, 0.15],
+                [0.85, 0.85],
+                [0.16, 0.52],
+                [0.84, 0.48],
+                [0.52, 0.16],
+                [0.48, 0.84],
+                [0.18, 0.82],
+                [0.82, 0.18],
+                [0.30, 0.22],
+                [0.70, 0.78],
+            ],
+            Self::OceanicIslands => [
+                [0.14, 0.50],
+                [0.86, 0.50],
+                [0.22, 0.20],
+                [0.78, 0.80],
+                [0.22, 0.80],
+                [0.78, 0.20],
+                [0.50, 0.14],
+                [0.50, 0.86],
+                [0.32, 0.15],
+                [0.68, 0.85],
+            ],
+            Self::FrozenFrontier => [
+                [0.14, 0.50],
+                [0.86, 0.50],
+                [0.16, 0.20],
+                [0.84, 0.80],
+                [0.16, 0.80],
+                [0.84, 0.20],
+                [0.32, 0.14],
+                [0.68, 0.86],
+                [0.32, 0.86],
+                [0.68, 0.14],
+            ],
+            Self::CustomSeed => [
+                [0.14, 0.14],
+                [0.86, 0.86],
+                [0.86, 0.14],
+                [0.14, 0.86],
+                [0.50, 0.14],
+                [0.50, 0.86],
+                [0.14, 0.50],
+                [0.86, 0.50],
+                [0.30, 0.16],
+                [0.70, 0.84],
+            ],
         }
     }
 }
@@ -140,6 +231,16 @@ pub struct MapGenConfig {
     pub water_bias: f32,
     /// Multiplier for highland plateaus (0.0 = flat, 1.0 = normal, 1.6 = mountainous).
     pub highland_scale: f32,
+    /// When true, uses `custom_spawns` normalized (0..1) coordinates instead of preset defaults.
+    #[serde(default)]
+    pub use_custom_spawns: bool,
+    /// Custom normalized spawn points (0.08..=0.92) for up to 10 factions.
+    #[serde(default = "default_custom_spawns")]
+    pub custom_spawns: [[f32; 2]; MAX_FACTIONS],
+}
+
+fn default_custom_spawns() -> [[f32; 2]; MAX_FACTIONS] {
+    MapPreset::CustomSeed.official_spawns()
 }
 
 impl Default for MapGenConfig {
@@ -152,6 +253,8 @@ impl Default for MapGenConfig {
             custom_archetype: CustomMapArchetype::Continents,
             water_bias: 0.0,
             highland_scale: 1.0,
+            use_custom_spawns: false,
+            custom_spawns: default_custom_spawns(),
         }
     }
 }

@@ -192,6 +192,8 @@ impl UnitStore {
         completion: f32,
     ) -> UnitId {
         let def = registry.get(def_id);
+        // Buildings are ALWAYS aligned upright (0.0 rad) on the tactical grid — never rotated 45°!
+        let heading = if def.is_building { 0.0 } else { heading };
         let comp = completion.clamp(0.05, 1.0);
         let max_shield = if comp >= 0.99 {
             def.shield.as_ref().map_or(0.0, |s| s.max_shield)
@@ -336,6 +338,7 @@ struct UnitDecision {
     fire_target: Option<(usize, Vec2)>,
     arrived: bool,
     patrol_flip: bool,
+    unreachable: bool,
     wants_airborne: bool,
 }
 
@@ -514,27 +517,14 @@ impl SimWorld {
         let ww = self.map.world_width();
         let wh = self.map.world_height();
         let center = Vec2::new(ww * 0.5, wh * 0.5);
-        let n = active_factions.len().max(2);
 
         for (slot, &(faction, team)) in active_factions.iter().enumerate() {
             if (faction.0 as usize) < MAX_FACTIONS {
                 self.faction_teams[faction.0 as usize] = team;
                 self.faction_stats[faction.0 as usize].active = true;
             }
-            let (origin, dir) = if n == 2 {
-                if slot == 0 {
-                    (Vec2::new(ww * 0.14, wh * 0.14), 1.0)
-                } else {
-                    (Vec2::new(ww * 0.86, wh * 0.86), -1.0)
-                }
-            } else {
-                let angle = -std::f32::consts::FRAC_PI_4 * 3.0
-                    + (slot as f32 / n as f32) * std::f32::consts::TAU;
-                let rx = ww * 0.36;
-                let ry = wh * 0.36;
-                let p = Vec2::new(center.x + angle.cos() * rx, center.y + angle.sin() * ry);
-                (p, if p.x < center.x { 1.0 } else { -1.0 })
-            };
+            let origin = self.map.spawn_points[slot.min(MAX_FACTIONS - 1)];
+            let dir = if origin.x <= center.x { 1.0 } else { -1.0 };
             self.spawn_starter_base(registry, faction, origin, dir, start_preset);
         }
         self.update_fog(registry);
@@ -849,17 +839,19 @@ impl SimWorld {
                                 if self.can_control(*faction, self.units.faction[bidx])
                                     && bdef.build_power > 0.0
                                 {
-                                    // Smart stand-off positioning: if already within build_range, work in place!
-                                    let bpos = self.units.pos[bidx];
-                                    let dist = bpos.distance(valid_pos);
-                                    let stand_off = (bdef.build_range * 0.78).max(def.radius + bdef.radius + 18.0);
-                                    if dist > bdef.build_range * 0.92 {
-                                        let dir = (bpos - valid_pos).normalize_or_zero();
-                                        let stop_pt = valid_pos + dir * stand_off;
-                                        self.units.order[bidx] = OrderKind::Move;
-                                        self.units.move_target[bidx] = stop_pt;
-                                    } else {
-                                        self.units.order[bidx] = OrderKind::Idle;
+                                    // Smart stand-off positioning: if already moving to an earlier build site,
+                                    // keep heading there — the idle auto-seek will build the whole row sequentially!
+                                    if self.units.order[bidx] == OrderKind::Idle {
+                                        let bpos = self.units.pos[bidx];
+                                        let dist = bpos.distance(valid_pos);
+                                        let stand_off = (bdef.build_range * 0.78)
+                                            .max(def.radius + bdef.radius + 18.0);
+                                        if dist > bdef.build_range * 0.92 {
+                                            let dir = (bpos - valid_pos).normalize_or_zero();
+                                            let stop_pt = valid_pos + dir * stand_off;
+                                            self.units.order[bidx] = OrderKind::Move;
+                                            self.units.move_target[bidx] = stop_pt;
+                                        }
                                     }
                                 }
                             }
@@ -1264,6 +1256,34 @@ impl SimWorld {
                     nano_work.push((idx, tidx, def.build_power, false));
                 } else if let Some((tidx, _)) = best_repair {
                     nano_work.push((idx, tidx, def.build_power, true));
+                } else if self.units.order[idx] == OrderKind::Idle && self.tick % 10 == 0 {
+                    // Auto-seek next unfinished allied building in a drag-placed row (sequential building!)
+                    let mut next_site: Option<(usize, f32)> = None;
+                    self.unit_grid.query_radius(my_pos, 720.0, |c_u32| {
+                        let cidx = c_u32 as usize;
+                        if cidx == idx
+                            || !self.units.alive[cidx]
+                            || !self.is_ally(self.units.faction[cidx], my_fac)
+                        {
+                            return;
+                        }
+                        if self.units.build_completion[cidx] < 0.99 {
+                            let d2 = my_pos.distance_squared(self.units.pos[cidx]);
+                            if next_site.map_or(true, |(_, bd)| d2 < bd) {
+                                next_site = Some((cidx, d2));
+                            }
+                        }
+                    });
+                    if let Some((sidx, _)) = next_site {
+                        let spos = self.units.pos[sidx];
+                        let sdef = registry.get(self.units.def_id[sidx]);
+                        let stand_off =
+                            (def.build_range * 0.76).max(sdef.radius + def.radius + 18.0);
+                        let dir = (my_pos - spos).normalize_or_zero();
+                        let stop_pt = spos + dir * stand_off;
+                        self.units.order[idx] = OrderKind::Move;
+                        self.units.move_target[idx] = stop_pt;
+                    }
                 }
             }
 
@@ -1461,6 +1481,7 @@ impl SimWorld {
                         fire_target,
                         arrived: false,
                         patrol_flip: false,
+                        unreachable: false,
                         wants_airborne: false,
                     };
                     return;
@@ -1469,6 +1490,7 @@ impl SimWorld {
                 let mut move_dir = Vec2::ZERO;
                 let mut arrived = false;
                 let mut patrol_flip = false;
+                let mut unreachable = false;
                 let order = units.order[idx];
                 let is_fixed_wing = def.domain == MovementDomain::Air && !def.vtol;
                 let wants_airborne = if is_fixed_wing {
@@ -1484,7 +1506,15 @@ impl SimWorld {
                     OrderKind::AttackMove | OrderKind::Patrol => {
                         if let Some((_, tpos, d2)) = best_target {
                             let w_range = def.weapons.first().map_or(150.0, |w| w.range);
-                            if d2 <= (w_range * 0.88).powi(2) {
+                            // Attack-Move / March leash: engage enemies along route, return to route if target pulls too far
+                            let route_dist = my_pos.distance(units.move_target[idx]);
+                            let enemy_dist_to_route = tpos.distance(units.move_target[idx]);
+                            let too_far_off_route = order == OrderKind::AttackMove
+                                && enemy_dist_to_route > route_dist + w_range * 1.45
+                                && d2 > (w_range * 1.15).powi(2);
+                            if too_far_off_route {
+                                Some(units.move_target[idx])
+                            } else if d2 <= (w_range * 0.88).powi(2) {
                                 if def.domain == MovementDomain::Air {
                                     let tangent = (tpos - my_pos).perp().normalize_or_zero();
                                     Some(my_pos + tangent * 80.0)
@@ -1526,31 +1556,38 @@ impl SimWorld {
                         let tangent = Vec2::new(-radial.y, radial.x);
                         move_dir = (tangent + radial * 0.25).normalize();
                     } else if dist > 1.0 {
-                        let sampled = if def.domain != MovementDomain::Air && dist > 40.0 {
-                            let gt = map.world_to_tile(goal);
-                            let ct = map.world_to_tile(my_pos);
-                            flow_fields.sample(def.domain, gt, ct)
-                        } else {
-                            None
-                        };
-                        let mut dir = match sampled {
-                            Some(v) if v.length_squared() > 0.01 => v,
-                            _ => to_goal / dist,
-                        };
-                        // Local obstacle avoidance fallback if immediate step ahead is blocked by water/cliff
+                        let gt = map.world_to_tile(goal);
+                        let ct = map.world_to_tile(my_pos);
+                        // If BFS flow field proves NO connected path exists (e.g. across ocean/cliffs), cancel!
                         if def.domain != MovementDomain::Air
-                            && !map.is_passable_world(my_pos + dir * (def.radius + 20.0), def.domain)
+                            && flow_fields.is_unreachable(def.domain, gt, ct)
                         {
-                            let base_a = dir.to_angle();
-                            for offset in [0.65f32, -0.65, 1.25, -1.25, 1.8, -1.8] {
-                                let cand = angle_to_vec2(base_a + offset);
-                                if map.is_passable_world(my_pos + cand * (def.radius + 20.0), def.domain) {
-                                    dir = cand;
-                                    break;
+                            unreachable = true;
+                        } else {
+                            let sampled = if def.domain != MovementDomain::Air && dist > 40.0 {
+                                flow_fields.sample(def.domain, gt, ct)
+                            } else {
+                                None
+                            };
+                            let mut dir = match sampled {
+                                Some(v) if v.length_squared() > 0.01 => v,
+                                _ => to_goal / dist,
+                            };
+                            // Local obstacle avoidance fallback if immediate step ahead is blocked by water/cliff
+                            if def.domain != MovementDomain::Air
+                                && !map.is_passable_world(my_pos + dir * (def.radius + 20.0), def.domain)
+                            {
+                                let base_a = dir.to_angle();
+                                for offset in [0.65f32, -0.65, 1.25, -1.25, 1.8, -1.8] {
+                                    let cand = angle_to_vec2(base_a + offset);
+                                    if map.is_passable_world(my_pos + cand * (def.radius + 20.0), def.domain) {
+                                        dir = cand;
+                                        break;
+                                    }
                                 }
                             }
+                            move_dir = dir;
                         }
-                        move_dir = dir;
                     }
                 } else if is_fixed_wing && units.altitude[idx] > 1.0 {
                     let anchor = units.move_target[idx];
@@ -1643,6 +1680,7 @@ impl SimWorld {
                     fire_target,
                     arrived,
                     patrol_flip,
+                    unreachable,
                     wants_airborne,
                 };
             });
@@ -1661,7 +1699,25 @@ impl SimWorld {
 
             self.units.heading[idx] = dec.desired_heading;
             self.units.turret_angle[idx] = dec.desired_turret;
-            if dec.arrived {
+            if dec.unreachable {
+                if self.units.order[idx] == OrderKind::Patrol {
+                    let cur = self.units.patrol_cursor[idx];
+                    if cur < self.units.patrol_waypoints[idx].len() {
+                        self.units.patrol_waypoints[idx].remove(cur);
+                    }
+                    if self.units.patrol_waypoints[idx].len() < 2 {
+                        self.units.patrol_waypoints[idx].clear();
+                        self.units.order[idx] = OrderKind::Idle;
+                    } else {
+                        let next = cur % self.units.patrol_waypoints[idx].len();
+                        self.units.patrol_cursor[idx] = next;
+                        self.units.move_target[idx] = self.units.patrol_waypoints[idx][next];
+                    }
+                } else {
+                    // Truly unreachable destination -> cleanly cancel Move / AttackMove order!
+                    self.units.order[idx] = OrderKind::Idle;
+                }
+            } else if dec.arrived {
                 self.units.order[idx] = OrderKind::Idle;
             } else if dec.patrol_flip {
                 let wps = &self.units.patrol_waypoints[idx];

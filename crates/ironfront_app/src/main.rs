@@ -69,6 +69,8 @@ struct IronfrontApp {
     patrol_placed_any: bool,
     last_click_time: Instant,
     last_clicked_def: Option<UnitDefId>,
+    last_right_tap_time: Instant,
+    last_right_tap_pos: Vec2,
     fog_perspective: Option<FactionId>,
 
     // Timing & simulation loop
@@ -125,6 +127,8 @@ impl IronfrontApp {
             patrol_placed_any: false,
             last_click_time: Instant::now(),
             last_clicked_def: None,
+            last_right_tap_time: Instant::now() - Duration::from_secs(2),
+            last_right_tap_pos: Vec2::ZERO,
             fog_perspective: Some(FactionId::PLAYER),
             window_focused: true,
             paused: false,
@@ -287,22 +291,17 @@ impl IronfrontApp {
         } else {
             Some(FactionId::PLAYER)
         };
-        self.camera.pos = Vec2::new(
-            self.world.map.world_width() * if p0_is_human { 0.16 } else { 0.50 },
-            self.world.map.world_height() * if p0_is_human { 0.16 } else { 0.50 },
-        );
+        self.camera.pos = if p0_is_human {
+            self.world.map.spawn_points[0]
+        } else {
+            Vec2::new(
+                self.world.map.world_width() * 0.50,
+                self.world.map.world_height() * 0.50,
+            )
+        };
         self.camera.zoom = if p0_is_human { 0.92 } else { 0.55 };
         self.rebuild_renderer_if_ready();
         self.audio.play_ui(SfxKind::OrderAck);
-    }
-
-    fn snap_build_pos(&self, world_pos: Vec2, footprint: [u32; 2]) -> Vec2 {
-        snap_building_to_grid(
-            world_pos,
-            self.settings.build_grid_snap,
-            self.settings.build_grid_size,
-            footprint,
-        )
     }
 
     fn handle_left_release(&mut self) {
@@ -316,18 +315,27 @@ impl IronfrontApp {
             let def = self.registry.get(bdef);
             let g = self.settings.build_grid_size.max(8.0);
             let fp = def.effective_footprint_tiles(g);
-            let snapped = self.snap_build_pos(world_pos, fp);
-            if is_building_placement_valid(&self.world, &self.registry, snapped, def, g) {
-                self.pending_cmds.push(SimCommand::BuildStructure {
-                    faction: FactionId::PLAYER,
-                    builders: self.selected.clone(),
-                    def_id: bdef,
-                    pos: snapped,
-                });
-                self.audio.play_ui(SfxKind::OrderAck);
-                if !self.keys_down.contains(&KeyCode::ShiftLeft) {
-                    self.placing_building = None;
+            let start_world = self.camera.screen_to_world(start);
+            let line_pts = compute_build_line_positions(start_world, world_pos, g, fp);
+            let mut placed_any = false;
+            for pt in line_pts {
+                if is_building_placement_valid(&self.world, &self.registry, pt, def, g) {
+                    self.pending_cmds.push(SimCommand::BuildStructure {
+                        faction: FactionId::PLAYER,
+                        builders: self.selected.clone(),
+                        def_id: bdef,
+                        pos: pt,
+                    });
+                    placed_any = true;
                 }
+            }
+            if placed_any {
+                self.audio.play_ui(SfxKind::OrderAck);
+            }
+            let shift_held = self.keys_down.contains(&KeyCode::ShiftLeft)
+                || self.keys_down.contains(&KeyCode::ShiftRight);
+            if !shift_held {
+                self.placing_building = None;
             }
             return;
         }
@@ -466,7 +474,9 @@ impl IronfrontApp {
 
         let mut clicked_enemy = None;
         for idx in 0..self.world.units.len() {
-            if !self.world.units.alive[idx] || self.world.units.faction[idx] == FactionId::PLAYER {
+            if !self.world.units.alive[idx]
+                || !self.world.is_enemy(self.world.units.faction[idx], FactionId::PLAYER)
+            {
                 continue;
             }
             let r = self.registry.get(self.world.units.def_id[idx]).radius + 10.0;
@@ -476,6 +486,12 @@ impl IronfrontApp {
             }
         }
 
+        let now = Instant::now();
+        let is_double_right = now.duration_since(self.last_right_tap_time).as_millis() < 380
+            && self.mouse_screen.distance(self.last_right_tap_pos) < 28.0;
+        self.last_right_tap_time = now;
+        self.last_right_tap_pos = self.mouse_screen;
+
         if let Some(target) = clicked_enemy {
             self.pending_cmds.push(SimCommand::AttackTarget {
                 faction: FactionId::PLAYER,
@@ -483,11 +499,14 @@ impl IronfrontApp {
                 target,
             });
         } else {
+            let march_attack = is_double_right
+                || self.keys_down.contains(&KeyCode::ShiftLeft)
+                || self.keys_down.contains(&KeyCode::ShiftRight);
             self.pending_cmds.push(SimCommand::Move {
                 faction: FactionId::PLAYER,
                 units: self.selected.clone(),
                 target: world_pos,
-                attack_move: self.keys_down.contains(&KeyCode::ShiftLeft),
+                attack_move: march_attack,
             });
         }
         self.audio.play_ui(SfxKind::OrderAck);
@@ -683,29 +702,38 @@ impl IronfrontApp {
         gpu.egui_renderer
             .update_buffers(&gpu.device, &gpu.queue, &mut encoder, &paint_jobs, &screen_desc);
 
-        let drag_box_world = self.left_drag_start.and_then(|s| {
-            if s.distance(self.mouse_screen) >= 6.0 {
-                Some((
-                    self.camera.screen_to_world(s),
-                    self.camera.screen_to_world(self.mouse_screen),
-                ))
-            } else {
-                None
-            }
-        });
-        let build_ghost = self.placing_building.map(|bdef| {
+        let drag_box_world = if self.placing_building.is_none() {
+            self.left_drag_start.and_then(|s| {
+                if s.distance(self.mouse_screen) >= 6.0 {
+                    Some((
+                        self.camera.screen_to_world(s),
+                        self.camera.screen_to_world(self.mouse_screen),
+                    ))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        let grid_sz = self.settings.build_grid_size.max(8.0);
+        let mut build_ghosts: Vec<(Vec2, f32, [u32; 2], bool)> = Vec::new();
+        if let Some(bdef) = self.placing_building {
             let def = self.registry.get(bdef);
-            let g = self.settings.build_grid_size.max(8.0);
-            let fp = def.effective_footprint_tiles(g);
-            let wp = snap_building_to_grid(
-                self.camera.screen_to_world(self.mouse_screen),
-                self.settings.build_grid_snap,
-                g,
-                fp,
-            );
-            let valid = is_building_placement_valid(&self.world, &self.registry, wp, def, g);
-            (wp, def.radius, fp, valid)
-        });
+            let fp = def.effective_footprint_tiles(grid_sz);
+            let end_w = self.camera.screen_to_world(self.mouse_screen);
+            let pts = if let Some(s) = self.left_drag_start {
+                let start_w = self.camera.screen_to_world(s);
+                compute_build_line_positions(start_w, end_w, grid_sz, fp)
+            } else {
+                vec![snap_building_to_grid(end_w, true, grid_sz, fp)]
+            };
+            for wp in pts {
+                let valid =
+                    is_building_placement_valid(&self.world, &self.registry, wp, def, grid_sz);
+                build_ghosts.push((wp, def.radius, fp, valid));
+            }
+        }
 
         let overlay = RenderOverlayState {
             selected_units: if self.screen == AppScreen::InGame {
@@ -714,12 +742,8 @@ impl IronfrontApp {
                 &[]
             },
             drag_box_world,
-            build_ghost,
-            build_grid_size: if self.settings.build_grid_snap {
-                self.settings.build_grid_size
-            } else {
-                0.0
-            },
+            build_ghosts: &build_ghosts,
+            build_grid_size: grid_sz,
             show_health_bars: self.settings.show_health_bars,
             show_shield_rings: self.settings.show_shield_rings,
             attack_range_mode: self.settings.attack_range_mode,
@@ -805,7 +829,10 @@ impl IronfrontApp {
                     &slots,
                 ),
                 MenuAction::ContinueSpectating => {
-                    self.fog_perspective = None;
+                    // Security guard: ONLY unlock God View if player is actually defeated or match ended!
+                    if self.world.match_outcome != ironfront_sim::MatchOutcome::Ongoing {
+                        self.fog_perspective = None;
+                    }
                     self.audio.play_ui(SfxKind::UiClick);
                 }
                 MenuAction::RestartMatch => {
@@ -1300,22 +1327,54 @@ fn make_bot(profile: BotProfile, script_cmd: &str) -> Option<Box<dyn BotControll
     }
 }
 
-fn snap_building_to_grid(world_pos: Vec2, enabled: bool, grid_size: f32, footprint: [u32; 2]) -> Vec2 {
-    if enabled && grid_size >= 8.0 {
-        let sx = if footprint[0] % 2 == 1 {
-            (world_pos.x / grid_size).floor() * grid_size + grid_size * 0.5
-        } else {
-            (world_pos.x / grid_size).round() * grid_size
-        };
-        let sy = if footprint[1] % 2 == 1 {
-            (world_pos.y / grid_size).floor() * grid_size + grid_size * 0.5
-        } else {
-            (world_pos.y / grid_size).round() * grid_size
-        };
-        Vec2::new(sx, sy)
+fn snap_building_to_grid(world_pos: Vec2, _enabled: bool, grid_size: f32, footprint: [u32; 2]) -> Vec2 {
+    // Mandatory Rusted-Warfare-style tactical grid snapping for all buildings!
+    let g = grid_size.max(8.0);
+    let sx = if footprint[0] % 2 == 1 {
+        (world_pos.x / g).floor() * g + g * 0.5
     } else {
-        world_pos
+        (world_pos.x / g).round() * g
+    };
+    let sy = if footprint[1] % 2 == 1 {
+        (world_pos.y / g).floor() * g + g * 0.5
+    } else {
+        (world_pos.y / g).round() * g
+    };
+    Vec2::new(sx, sy)
+}
+
+/// Computes a clean grid-aligned row/column of building centers when dragging left-click to place!
+fn compute_build_line_positions(
+    start_world: Vec2,
+    end_world: Vec2,
+    grid_size: f32,
+    footprint: [u32; 2],
+) -> Vec<Vec2> {
+    let g = grid_size.max(8.0);
+    let p0 = snap_building_to_grid(start_world, true, g, footprint);
+    let p1 = snap_building_to_grid(end_world, true, g, footprint);
+    let step_x = footprint[0].max(1) as f32 * g;
+    let step_y = footprint[1].max(1) as f32 * g;
+    let delta = p1 - p0;
+    if delta.x.abs() < step_x * 0.6 && delta.y.abs() < step_y * 0.6 {
+        return vec![p0];
     }
+    let mut out = Vec::new();
+    let max_count = 16usize;
+    if delta.x.abs() >= delta.y.abs() {
+        let dir = delta.x.signum();
+        let count = ((delta.x.abs() / step_x).floor() as usize + 1).min(max_count);
+        for i in 0..count {
+            out.push(Vec2::new(p0.x + dir * step_x * i as f32, p0.y));
+        }
+    } else {
+        let dir = delta.y.signum();
+        let count = ((delta.y.abs() / step_y).floor() as usize + 1).min(max_count);
+        for i in 0..count {
+            out.push(Vec2::new(p0.x, p0.y + dir * step_y * i as f32));
+        }
+    }
+    out
 }
 
 fn is_building_placement_valid(
