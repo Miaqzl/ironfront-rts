@@ -726,9 +726,25 @@ impl BotController for ExternalProcessBot {
         _registry: &DataRegistry,
         out_cmds: &mut Vec<SimCommand>,
     ) {
-        // 1. Non-blocking drain of any completed command batches from the worker thread!
-        while let Ok(mut cmds) = self.resp_rx.try_recv() {
-            out_cmds.append(&mut cmds);
+        // 1. Non-blocking drain of any completed command batches from the worker thread
+        //    with strict anti-cheat sanitization (blocks debug commands & faction spoofing!).
+        while let Ok(cmds) = self.resp_rx.try_recv() {
+            for cmd in cmds {
+                let allowed = match &cmd {
+                    SimCommand::SpawnStressArmy { .. } => false,
+                    SimCommand::Move { faction, .. }
+                    | SimCommand::Patrol { faction, .. }
+                    | SimCommand::HoldPosition { faction, .. }
+                    | SimCommand::AttackTarget { faction, .. }
+                    | SimCommand::Stop { faction, .. }
+                    | SimCommand::BuildStructure { faction, .. }
+                    | SimCommand::QueueProduction { faction, .. }
+                    | SimCommand::SetRallyPoint { faction, .. } => *faction == obs.faction,
+                };
+                if allowed {
+                    out_cmds.push(cmd);
+                }
+            }
         }
 
         // 2. If worker is idle & stride reached, dispatch latest observation asynchronously
