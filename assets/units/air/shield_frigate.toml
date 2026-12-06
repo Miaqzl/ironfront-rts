@@ -5,39 +5,39 @@ domain = "air"
 cruise_altitude = 28.0
 climb_rate = 10.0
 vtol = true
-cost = 860.0
-build_time = 9.0
+cost = 820.0
+build_time = 8.8
 
-max_hp = 620.0
+max_hp = 640.0
 armor = 12.0
 armor_class = "aircraft"
 
-speed = 82.0
+speed = 84.0
 turn_rate = 2.6
 radius = 16.5
-sight_range = 360.0
+sight_range = 365.0
 
 sprite_key = "shield_frigate"
-visual_size = 46.0
+visual_size = 48.0
 vfx_kind = "hover_glow"
 
 [shield]
-max_shield = 720.0
-regen_per_sec = 32.0
+max_shield = 800.0
+regen_per_sec = 36.0
 regen_delay = 3.5
-aura_radius = 160.0
+aura_radius = 165.0
 
 [point_defense]
-range = 195.0
-cooldown = 0.30
+range = 200.0
+cooldown = 0.28
 burst = 2
 beam_color = [0.45, 0.90, 1.0, 1.0]
 
 [[weapons]]
 name = "Pulse Defense Laser"
-damage = 28.0
-armor_pen = 10.0
-range = 225.0
+damage = 32.0
+armor_pen = 12.0
+range = 230.0
 cooldown = 0.65
 projectile_speed = 680.0
 projectile_kind = "laser"

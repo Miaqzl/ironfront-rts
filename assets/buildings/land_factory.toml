@@ -19,7 +19,7 @@ max_hp = 1200.0
 armor = 14.0
 armor_class = "structure"
 
-radius = 26.0
-sight_range = 240.0
+radius = 28.0
+sight_range = 250.0
 sprite_key = "land_factory"
-visual_size = 56.0
+visual_size = 76.0

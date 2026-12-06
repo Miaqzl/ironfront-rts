@@ -19,7 +19,7 @@ max_hp = 1350.0
 armor = 14.0
 armor_class = "structure"
 
-radius = 28.0
-sight_range = 260.0
+radius = 30.0
+sight_range = 270.0
 sprite_key = "naval_shipyard"
-visual_size = 60.0
+visual_size = 82.0

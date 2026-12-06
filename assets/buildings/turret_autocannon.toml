@@ -7,22 +7,22 @@ footprint_tiles = [1, 1]
 cost = 280.0
 build_time = 4.0
 
-max_hp = 520.0
-armor = 12.0
+max_hp = 560.0
+armor = 14.0
 armor_class = "structure"
 
 radius = 15.0
 sight_range = 290.0
 sprite_key = "turret_base"
 turret_sprite_key = "turret_mg"
-visual_size = 38.0
+visual_size = 34.0
 
 [[weapons]]
 name = "Twin Rotary Autocannon"
-damage = 18.0
-armor_pen = 6.0
+damage = 10.5
+armor_pen = 5.0
 range = 245.0
-cooldown = 0.22
+cooldown = 0.34
 burst_count = 2
 burst_spread = 0.05
 projectile_speed = 590.0

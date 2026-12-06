@@ -5,29 +5,29 @@ domain = "land"
 cost = 420.0
 build_time = 5.5
 
-max_hp = 460.0
-armor = 16.0
+max_hp = 580.0
+armor = 18.0
 armor_class = "heavy"
 
 speed = 66.0
 turn_rate = 3.0
 radius = 13.0
-sight_range = 250.0
+sight_range = 255.0
 
 sprite_key = "main_battle_tank"
 sprite_move_key = "main_battle_tank_m"
 turret_sprite_key = "turret_tank"
-visual_size = 38.0
+visual_size = 40.0
 vfx_kind = "tank_treads"
 
 [[weapons]]
 name = "120mm AP Cannon"
-damage = 68.0
-armor_pen = 14.0
-range = 225.0
-cooldown = 1.65
-projectile_speed = 480.0
-splash_radius = 18.0
+damage = 96.0
+armor_pen = 18.0
+range = 230.0
+cooldown = 1.50
+projectile_speed = 490.0
+splash_radius = 16.0
 projectile_kind = "shell"
 projectile_size = [10.5, 2.8]
 can_hit_land = true

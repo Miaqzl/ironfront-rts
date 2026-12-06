@@ -284,6 +284,30 @@ impl WorldRenderer {
                 let kick_dir = angle_to_vec2(world.units.turret_angle[idx]);
                 let draw_pos = pos + Vec2::new(0.0, -alt * 0.35) - kick_dir * hull_kick;
 
+                // 0) Crisp razor-thin faction tactical identification ring underneath the sprite
+                //    (keeps 100% of realistic military pixel art unobscured while making friend vs foe unmistakable!)
+                if self.decal_scratch.len() < MAX_SHAPES {
+                    let ring_r = (def.radius * 2.15).max(def.visual_size * 0.58);
+                    let mut fc = world.units.faction[idx].primary_color();
+                    fc[3] = if def.is_building {
+                        0.46
+                    } else if is_air {
+                        0.50
+                    } else {
+                        0.68
+                    };
+                    if comp < 0.99 {
+                        fc[3] *= 0.5;
+                    }
+                    self.decal_scratch.push(ShapeInstance {
+                        pos: pos.to_array(),
+                        size: [ring_r, ring_r],
+                        angle: 0.0,
+                        kind: 5,
+                        color: fc,
+                    });
+                }
+
                 // 1) Crisp altitude-aware drop shadow
                 let shadow_off = if is_air {
                     Vec2::new(3.0 + alt * 0.45, 4.0 + alt * 0.60)

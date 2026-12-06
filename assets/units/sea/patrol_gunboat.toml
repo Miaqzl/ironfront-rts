@@ -2,29 +2,33 @@ id = "patrol_gunboat"
 display_name = "高速巡逻艇"
 branch = "sea"
 domain = "sea"
-cost = 210.0
+cost = 220.0
 build_time = 3.5
 
-max_hp = 210.0
+max_hp = 230.0
 armor = 5.0
 armor_class = "light"
 
-speed = 112.0
+speed = 114.0
 turn_rate = 3.8
 radius = 11.0
-sight_range = 290.0
+sight_range = 295.0
 
 sprite_key = "patrol_gunboat"
-turret_sprite_key = "turret_mg"
-visual_size = 34.0
+visual_size = 36.0
 vfx_kind = "naval_light_wake"
 
 [[weapons]]
 name = "Twin 30mm Naval Gun"
-damage = 16.0
+turret_id = "deck_mg"
+render_order = 2
+mount_offset = [5.0, 0.0]
+turret_sprite_key = "turret_mg"
+turret_scale = 0.50
+damage = 9.0
 armor_pen = 5.0
-range = 190.0
-cooldown = 0.34
+range = 195.0
+cooldown = 0.44
 burst_count = 2
 burst_spread = 0.05
 projectile_speed = 540.0
@@ -33,5 +37,5 @@ projectile_size = [6.5, 1.8]
 can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
-muzzle_points = [[14.0, -2.5], [14.0, 2.5]]
-muzzle_flash_scale = 0.85
+muzzle_points = [[10.0, -1.8], [10.0, 1.8]]
+muzzle_flash_scale = 0.78

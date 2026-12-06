@@ -18,16 +18,16 @@ max_hp = 1100.0
 armor = 12.0
 armor_class = "structure"
 
-radius = 26.0
-sight_range = 300.0
+radius = 30.0
+sight_range = 310.0
 sprite_key = "airfield"
-visual_size = 58.0
+visual_size = 82.0
 
 # ── 塔台旋转空管雷达 & 跑道顺序引导频闪灯 ──
 [[attachments]]
 name = "atc_radar"
-offset = [-14.0, 15.0]
-size = [10.0, 2.2]
+offset = [-18.0, -24.0]
+size = [12.0, 2.4]
 render_order = 3
 mode = "spin"
 spin_speed = 2.2
@@ -35,8 +35,8 @@ shape_color = [0.78, 0.84, 0.88, 0.92]
 
 [[attachments]]
 name = "runway_strobe_1"
-offset = [-18.0, -14.0]
-size = [3.6, 3.6]
+offset = [-24.0, 4.0]
+size = [3.8, 3.8]
 render_order = 3
 mode = "blink"
 blink_freq = 1.25
@@ -45,8 +45,8 @@ shape_color = [1.0, 0.72, 0.18, 0.95]
 
 [[attachments]]
 name = "runway_strobe_2"
-offset = [-6.0, -14.0]
-size = [3.6, 3.6]
+offset = [-8.0, 4.0]
+size = [3.8, 3.8]
 render_order = 3
 mode = "blink"
 blink_freq = 1.25
@@ -55,8 +55,8 @@ shape_color = [1.0, 0.72, 0.18, 0.95]
 
 [[attachments]]
 name = "runway_strobe_3"
-offset = [6.0, -14.0]
-size = [3.6, 3.6]
+offset = [8.0, 4.0]
+size = [3.8, 3.8]
 render_order = 3
 mode = "blink"
 blink_freq = 1.25
@@ -65,8 +65,8 @@ shape_color = [1.0, 0.72, 0.18, 0.95]
 
 [[attachments]]
 name = "runway_strobe_4"
-offset = [18.0, -14.0]
-size = [3.6, 3.6]
+offset = [24.0, 4.0]
+size = [3.8, 3.8]
 render_order = 3
 mode = "blink"
 blink_freq = 1.25

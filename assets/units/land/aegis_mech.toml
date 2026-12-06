@@ -5,7 +5,7 @@ domain = "amphibious"
 cost = 1450.0
 build_time = 13.0
 
-max_hp = 1250.0
+max_hp = 1450.0
 armor = 24.0
 armor_class = "super_heavy"
 
@@ -16,12 +16,12 @@ sight_range = 320.0
 
 sprite_key = "aegis_mech"
 turret_sprite_key = "turret_mech"
-visual_size = 48.0
+visual_size = 52.0
 vfx_kind = "mech_stomp"
 
 [shield]
-max_shield = 650.0
-regen_per_sec = 28.0
+max_shield = 700.0
+regen_per_sec = 30.0
 regen_delay = 4.0
 
 [point_defense]
@@ -32,8 +32,8 @@ beam_color = [0.3, 0.95, 1.0, 1.0]
 
 [[weapons]]
 name = "Twin Plasma Cannon"
-damage = 82.0
-armor_pen = 22.0
+damage = 96.0
+armor_pen = 24.0
 range = 275.0
 cooldown = 1.25
 burst_count = 2

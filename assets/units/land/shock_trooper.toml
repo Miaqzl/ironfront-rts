@@ -5,11 +5,11 @@ domain = "land"
 cost = 80.0
 build_time = 2.0
 
-max_hp = 75.0
+max_hp = 80.0
 armor = 1.0
 armor_class = "light"
 
-speed = 62.0
+speed = 64.0
 turn_rate = 8.0
 radius = 6.5
 sight_range = 210.0
@@ -21,10 +21,10 @@ vfx_kind = "infantry_footsteps"
 
 [[weapons]]
 name = "Assault Rifle"
-damage = 9.0
+damage = 5.5
 armor_pen = 2.0
 range = 145.0
-cooldown = 0.35
+cooldown = 0.60
 burst_count = 2
 burst_spread = 0.04
 projectile_speed = 560.0

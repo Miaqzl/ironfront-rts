@@ -2,34 +2,34 @@ id = "rocket_artillery"
 display_name = "火箭炮车"
 branch = "land"
 domain = "land"
-cost = 580.0
-build_time = 7.0
+cost = 560.0
+build_time = 6.8
 
-max_hp = 260.0
+max_hp = 280.0
 armor = 6.0
 armor_class = "medium"
 
 speed = 54.0
 turn_rate = 2.6
 radius = 13.0
-sight_range = 280.0
+sight_range = 285.0
 
 sprite_key = "rocket_artillery"
 sprite_move_key = "rocket_artillery_m"
 turret_sprite_key = "turret_mlrs"
-visual_size = 38.0
+visual_size = 40.0
 vfx_kind = "tank_treads"
 
 [[weapons]]
 name = "MLRS Volley"
-damage = 42.0
-armor_pen = 10.0
-range = 365.0
+damage = 54.0
+armor_pen = 14.0
+range = 375.0
 cooldown = 3.4
 burst_count = 4
 burst_spread = 0.14
-projectile_speed = 250.0
-splash_radius = 38.0
+projectile_speed = 255.0
+splash_radius = 40.0
 ballistic_arc = 38.0
 inaccuracy_radius = 28.0
 projectile_kind = "missile"

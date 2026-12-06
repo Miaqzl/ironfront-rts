@@ -4,29 +4,29 @@ branch = "defense"
 domain = "building"
 is_building = true
 footprint_tiles = [2, 2]
-cost = 780.0
+cost = 760.0
 build_time = 8.0
 
-max_hp = 920.0
-armor = 20.0
+max_hp = 1050.0
+armor = 22.0
 armor_class = "structure"
 
-radius = 19.0
-sight_range = 440.0
+radius = 22.0
+sight_range = 445.0
 sprite_key = "turret_heavy_base"
 turret_sprite_key = "turret_railgun"
-visual_size = 46.0
+visual_size = 56.0
 
 [[weapons]]
 name = "Hypervelocity Railgun"
-damage = 165.0
-armor_pen = 32.0
-range = 420.0
-cooldown = 2.5
+damage = 215.0
+armor_pen = 34.0
+range = 425.0
+cooldown = 2.25
 charge_time = 0.55
 shield_pierce = 0.65
-projectile_speed = 860.0
-splash_radius = 24.0
+projectile_speed = 880.0
+splash_radius = 22.0
 projectile_kind = "railgun"
 projectile_size = [24.0, 3.2]
 interceptable = false

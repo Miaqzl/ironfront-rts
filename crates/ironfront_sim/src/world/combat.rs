@@ -1104,7 +1104,7 @@ impl SimWorld {
         let hull_incoming = shieldable + piercing_dmg;
         if hull_incoming > 0.01 {
             let effective_armor = (def.armor - armor_pen).max(0.0);
-            let mitigated = hull_incoming * (100.0 / (100.0 + effective_armor * 4.5));
+            let mitigated = hull_incoming * (100.0 / (100.0 + effective_armor * 8.0));
             self.units.hp[target_idx] -= mitigated;
             total_dealt += mitigated;
         }
