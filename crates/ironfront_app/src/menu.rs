@@ -6,7 +6,9 @@ use ironfront_core::{
 use ironfront_data::{
     AttackRangeMode, DataRegistry, FrameRateMode, HudAnchor, MousePanMode, UserSettings,
 };
-use ironfront_sim::{BotProfile, GameMap, MatchOutcome, SimWorld};
+use ironfront_sim::{
+    discover_external_bots, BotProfile, DiscoveredBot, GameMap, MatchOutcome, SimWorld,
+};
 
 /// Apply Ironfront's bespoke dark-gunmetal military tactical HUD theme.
 pub fn apply_military_theme(ctx: &egui::Context) {
@@ -63,6 +65,7 @@ pub struct FactionSlotConfig {
     pub team: u8,
     pub profile: BotProfile,
     pub script_cmd: String,
+    pub script_cwd: Option<std::path::PathBuf>,
 }
 
 pub enum MenuAction {
@@ -75,7 +78,7 @@ pub enum MenuAction {
         shared_ally_control: bool,
         starting_force: StartingForcePreset,
         fog_enabled: bool,
-        slots: Vec<(FactionId, u8, BotProfile, String)>,
+        slots: Vec<(FactionId, u8, BotProfile, String, Option<std::path::PathBuf>)>,
     },
     ContinueSpectating,
     RestartMatch,
@@ -93,56 +96,6 @@ pub enum SettingsTab {
     Controls,
     Audio,
     Gameplay,
-}
-
-#[derive(Debug, Clone)]
-pub struct DiscoveredBot {
-    pub name: String,
-    pub command: String,
-}
-
-/// Automatically discovers external Bot scripts/executables in `bots/` so players never have to type paths manually!
-pub fn scan_external_bots() -> Vec<DiscoveredBot> {
-    let mut out = Vec::new();
-    let candidates = [
-        std::path::PathBuf::from("bots"),
-        std::path::PathBuf::from("../bots"),
-        std::path::PathBuf::from("../../bots"),
-    ];
-    let Some(dir) = candidates.into_iter().find(|p| p.is_dir()) else {
-        return out;
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let path_str = path.to_string_lossy().replace('\\', "/");
-        let cmd = match ext.as_str() {
-            "py" => format!("python {path_str}"),
-            "js" => format!("node {path_str}"),
-            "exe" | "bat" | "cmd" => path_str.clone(),
-            "ps1" => format!("powershell -ExecutionPolicy Bypass -File {path_str}"),
-            _ => continue,
-        };
-        out.push(DiscoveredBot {
-            name: fname.to_string(),
-            command: cmd,
-        });
-    }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
 }
 
 pub struct MenuState {
@@ -171,11 +124,12 @@ pub struct MenuState {
 
 impl Default for MenuState {
     fn default() -> Self {
-        let discovered_bots = scan_external_bots();
+        let discovered_bots = discover_external_bots();
         let default_cmd = discovered_bots
             .first()
             .map(|b| b.command.clone())
             .unwrap_or_else(|| "python bots/example_bot.py".to_string());
+        let default_cwd = discovered_bots.first().and_then(|b| b.working_dir.clone());
         let mut s = Self {
             sub_panel: MenuSubPanel::None,
             settings_tab: SettingsTab::Graphics,
@@ -200,6 +154,7 @@ impl Default for MenuState {
                     BotProfile::BalancedCommander
                 },
                 script_cmd: default_cmd.clone(),
+                script_cwd: default_cwd.clone(),
             }),
             mp_address: "127.0.0.1:7777".to_string(),
             rebinding: None,
@@ -699,9 +654,9 @@ pub fn draw_match_room(
                             }
                         }
                         if ui.button("🔄 扫描外部 Bot").clicked() {
-                            menu.discovered_bots = scan_external_bots();
+                            menu.discovered_bots = discover_external_bots();
                             menu.room_chat_log.push(format!(
-                                "[房间] 自动发现 {} 个外部 Bot。",
+                                "[房间] 自动发现 {} 个外部 Bot (支持 bot.toml 与多语言脚本)。",
                                 menu.discovered_bots.len()
                             ));
                         }
@@ -830,6 +785,7 @@ pub fn draw_match_room(
                                     menu.slots[i].team,
                                     menu.slots[i].profile,
                                     menu.slots[i].script_cmd.clone(),
+                                    menu.slots[i].script_cwd.clone(),
                                 ));
                             }
                         }
@@ -1000,34 +956,50 @@ pub fn draw_match_room(
                                 let selected_bot_label = if menu.slots[i].profile == BotProfile::ExternalScript {
                                     menu.discovered_bots
                                         .iter()
-                                        .find(|b| b.command == menu.slots[i].script_cmd)
-                                        .map(|b| format!("🤖 外部: {}", b.name))
-                                        .unwrap_or_else(|| "外部脚本 Bot (自定义)".to_string())
+                                        .find(|b| {
+                                            b.command == menu.slots[i].script_cmd
+                                                && b.working_dir == menu.slots[i].script_cwd
+                                        })
+                                        .map(|b| format!("🤖 [{}] {}", b.language, b.display_name))
+                                        .unwrap_or_else(|| "外部脚本 Bot (自定义命令)".to_string())
                                 } else {
                                     menu.slots[i].profile.display_name().to_string()
                                 };
                                 egui::ComboBox::from_id_salt(format!("rm_bot_{i}"))
-                                    .width(188.0)
+                                    .width(196.0)
                                     .selected_text(selected_bot_label)
                                     .show_ui(ui, |ui| {
                                         for b in BotProfile::ALL {
                                             if b == BotProfile::Human && i != 0 {
                                                 continue;
                                             }
-                                            ui.selectable_value(&mut menu.slots[i].profile, b, b.display_name());
+                                            if ui
+                                                .selectable_value(&mut menu.slots[i].profile, b, b.display_name())
+                                                .clicked()
+                                                && b == BotProfile::ExternalScript
+                                            {
+                                                menu.slots[i].script_cwd = None;
+                                            }
                                         }
                                         if !menu.discovered_bots.is_empty() {
                                             ui.separator();
                                             for db in &menu.discovered_bots {
                                                 let is_sel = menu.slots[i].profile
                                                     == BotProfile::ExternalScript
-                                                    && menu.slots[i].script_cmd == db.command;
-                                                if ui
-                                                    .selectable_label(is_sel, format!("🤖 外部: {}", db.name))
-                                                    .clicked()
-                                                {
+                                                    && menu.slots[i].script_cmd == db.command
+                                                    && menu.slots[i].script_cwd == db.working_dir;
+                                                let lbl = if db.author.is_empty() {
+                                                    format!("🤖 [{}] {}", db.language, db.display_name)
+                                                } else {
+                                                    format!(
+                                                        "🤖 [{}] {} ({})",
+                                                        db.language, db.display_name, db.author
+                                                    )
+                                                };
+                                                if ui.selectable_label(is_sel, lbl).clicked() {
                                                     menu.slots[i].profile = BotProfile::ExternalScript;
                                                     menu.slots[i].script_cmd = db.command.clone();
+                                                    menu.slots[i].script_cwd = db.working_dir.clone();
                                                 }
                                             }
                                         }

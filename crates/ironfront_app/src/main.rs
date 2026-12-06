@@ -244,7 +244,7 @@ impl IronfrontApp {
         shared_ally_control: bool,
         starting_force: ironfront_core::StartingForcePreset,
         fog_enabled: bool,
-        slots: &[(FactionId, u8, BotProfile, String)],
+        slots: &[(FactionId, u8, BotProfile, String, Option<PathBuf>)],
     ) {
         self.world = SimWorld::new_with_config(map_cfg);
         self.world.shared_ally_vision = shared_ally_vision;
@@ -256,11 +256,12 @@ impl IronfrontApp {
         }
         let mut active_teams = Vec::new();
         let mut p0_is_human = false;
-        for (fac, team, profile, script) in slots {
+        for (fac, team, profile, script, cwd) in slots {
             if *fac == FactionId::PLAYER && *profile == BotProfile::Human {
                 p0_is_human = true;
             }
-            self.world.set_bot(*fac, make_bot(*profile, script));
+            self.world
+                .set_bot(*fac, make_bot(*profile, script, cwd.as_deref()));
             active_teams.push((*fac, *team));
         }
         self.world.setup_match_with_preset(
@@ -844,6 +845,7 @@ impl IronfrontApp {
                                 self.menu_state.slots[i].team,
                                 self.menu_state.slots[i].profile,
                                 self.menu_state.slots[i].script_cmd.clone(),
+                                self.menu_state.slots[i].script_cwd.clone(),
                             ));
                         }
                     }
@@ -999,6 +1001,7 @@ impl IronfrontApp {
                                 self.menu_state.slots[i].team,
                                 self.menu_state.slots[i].profile,
                                 self.menu_state.slots[i].script_cmd.clone(),
+                                self.menu_state.slots[i].script_cwd.clone(),
                             ));
                         }
                     }
@@ -1309,13 +1312,17 @@ fn resolve_assets_dir() -> PathBuf {
     local
 }
 
-fn make_bot(profile: BotProfile, script_cmd: &str) -> Option<Box<dyn BotController>> {
+fn make_bot(
+    profile: BotProfile,
+    script_cmd: &str,
+    cwd: Option<&std::path::Path>,
+) -> Option<Box<dyn BotController>> {
     match profile {
         BotProfile::Human => None,
         BotProfile::BalancedCommander
         | BotProfile::AggressiveRush
         | BotProfile::TurtleAegis => Some(Box::new(BuiltinTacticalBot::new(profile))),
-        BotProfile::ExternalScript => match ExternalProcessBot::spawn(script_cmd) {
+        BotProfile::ExternalScript => match ExternalProcessBot::spawn_in_dir(script_cmd, cwd) {
             Ok(b) => Some(Box::new(b)),
             Err(e) => {
                 log::error!("{e}; falling back to BalancedCommanderBot.");
