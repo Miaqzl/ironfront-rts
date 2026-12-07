@@ -29,18 +29,106 @@ pub struct Beam {
     pub max_life: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpriteAnimKind {
+    Static(&'static str),
+    HeExplosion,
+    WaterSplash,
+    MetalSparks,
+    EnergyImpact,
+    SmokePuff(u8),
+}
+
+impl SpriteAnimKind {
+    #[inline]
+    pub fn resolve_key(self, progress: f32) -> &'static str {
+        let p = progress.clamp(0.0, 0.999);
+        match self {
+            Self::Static(k) => k,
+            Self::HeExplosion => match (p * 6.0) as usize {
+                0 => "fx_exp_he_0",
+                1 => "fx_exp_he_1",
+                2 => "fx_exp_he_2",
+                3 => "fx_exp_he_3",
+                4 => "fx_exp_he_4",
+                _ => "fx_exp_he_5",
+            },
+            Self::WaterSplash => match (p * 5.0) as usize {
+                0 => "fx_exp_water_0",
+                1 => "fx_exp_water_1",
+                2 => "fx_exp_water_2",
+                3 => "fx_exp_water_3",
+                _ => "fx_exp_water_4",
+            },
+            Self::MetalSparks => match (p * 4.0) as usize {
+                0 => "fx_hit_spark_0",
+                1 => "fx_hit_spark_1",
+                2 => "fx_hit_spark_2",
+                _ => "fx_hit_spark_3",
+            },
+            Self::EnergyImpact => match (p * 4.0) as usize {
+                0 => "fx_hit_energy_0",
+                1 => "fx_hit_energy_1",
+                2 => "fx_hit_energy_2",
+                _ => "fx_hit_energy_3",
+            },
+            Self::SmokePuff(v) => match v % 3 {
+                0 => "fx_smoke_0",
+                1 => "fx_smoke_1",
+                _ => "fx_smoke_2",
+            },
+        }
+    }
+}
+
+/// Textured / animated pixel-art VFX sprite (explosions, craters, muzzle blasts, volumetric smoke, ricochet sparks).
+#[derive(Debug, Clone)]
+pub struct SpriteEffect {
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub drag: f32,
+    pub angle: f32,
+    pub spin: f32,
+    pub size: Vec2,
+    pub grow: f32,
+    pub tint: [f32; 4],
+    pub life: f32,
+    pub max_life: f32,
+    pub anim: SpriteAnimKind,
+    pub custom_key: Option<String>,
+    pub fade_out: bool,
+}
+
+impl SpriteEffect {
+    #[inline]
+    pub fn sprite_key(&self) -> &str {
+        if let Some(ref k) = self.custom_key {
+            return k.as_str();
+        }
+        let progress = 1.0 - (self.life / self.max_life.max(0.001)).clamp(0.0, 1.0);
+        self.anim.resolve_key(progress)
+    }
+}
+
 /// High-capacity ring-buffer VFX manager for:
-/// - Ground decals (footprints, tire/tank treads, snow tracks, naval wakes, explosion craters)
-/// - Airborne particles (dust/snow/sand plumes, water spray, exhaust smoke, explosions, shockwaves)
+/// - Ground decals (footprints, tire/tank treads, snow tracks, naval wakes, pixel blast craters)
+/// - Animated pixel-art sprite VFX (multi-frame HE explosions, water geysers, ricochet sparks, volumetric smoke)
+/// - Airborne particles (brass casings, shrapnel streaks, dust/spray, shockwaves)
 /// - Point-Defense interception lasers & beams
 pub struct VfxSystem {
     pub decals: Vec<Particle>,
     pub particles: Vec<Particle>,
+    pub sprite_decals: Vec<SpriteEffect>,
+    pub sprite_effects: Vec<SpriteEffect>,
     pub beams: Vec<Beam>,
     decal_cursor: usize,
     particle_cursor: usize,
+    sprite_decal_cursor: usize,
+    sprite_fx_cursor: usize,
     max_decals: usize,
     max_particles: usize,
+    max_sprite_decals: usize,
+    max_sprite_fx: usize,
     rng: FastRng,
     emitter_clock: f32,
     trail_clock: f32,
@@ -48,17 +136,45 @@ pub struct VfxSystem {
 
 impl VfxSystem {
     pub fn new(max_decals: usize, max_particles: usize) -> Self {
+        let max_sprite_decals = 1500;
+        let max_sprite_fx = 3000;
         Self {
             decals: Vec::with_capacity(max_decals),
             particles: Vec::with_capacity(max_particles),
+            sprite_decals: Vec::with_capacity(max_sprite_decals),
+            sprite_effects: Vec::with_capacity(max_sprite_fx),
             beams: Vec::with_capacity(1024),
             decal_cursor: 0,
             particle_cursor: 0,
+            sprite_decal_cursor: 0,
+            sprite_fx_cursor: 0,
             max_decals,
             max_particles,
+            max_sprite_decals,
+            max_sprite_fx,
             rng: FastRng::new(0xDEAD_BEEF_CAFE_BABEu64),
             emitter_clock: 0.0,
             trail_clock: 0.0,
+        }
+    }
+
+    #[inline]
+    fn push_sprite_decal(&mut self, fx: SpriteEffect) {
+        if self.sprite_decals.len() < self.max_sprite_decals {
+            self.sprite_decals.push(fx);
+        } else {
+            self.sprite_decals[self.sprite_decal_cursor] = fx;
+            self.sprite_decal_cursor = (self.sprite_decal_cursor + 1) % self.max_sprite_decals;
+        }
+    }
+
+    #[inline]
+    fn push_sprite_fx(&mut self, fx: SpriteEffect) {
+        if self.sprite_effects.len() < self.max_sprite_fx {
+            self.sprite_effects.push(fx);
+        } else {
+            self.sprite_effects[self.sprite_fx_cursor] = fx;
+            self.sprite_fx_cursor = (self.sprite_fx_cursor + 1) % self.max_sprite_fx;
         }
     }
 
@@ -131,45 +247,61 @@ impl VfxSystem {
                     scale,
                     ..
                 } => {
-                    let (col, base_len, base_w) = match kind {
-                        ProjectileKind::Laser | ProjectileKind::Railgun => {
-                            ([0.35, 0.95, 1.0, 0.95], 18.0, 7.0)
-                        }
-                        ProjectileKind::Plasma => ([0.40, 0.85, 1.0, 0.95], 16.0, 8.5),
-                        ProjectileKind::Missile => ([1.0, 0.65, 0.22, 0.90], 14.0, 7.5),
-                        ProjectileKind::Shell => ([1.0, 0.82, 0.32, 0.98], 16.0, 8.5),
-                        _ => ([1.0, 0.90, 0.45, 0.95], 10.0, 4.5),
-                    };
                     let fwd = angle_to_vec2(angle);
-                    let len = base_len * scale;
-                    let wid = base_w * scale;
-                    // Directional tapered flame cone shooting forward out of the barrel!
-                    self.push_particle(Particle {
-                        pos: pos + fwd * (len * 0.45),
-                        vel: fwd * 12.0,
+                    let (tint, base_sz) = match kind {
+                        ProjectileKind::Laser | ProjectileKind::Railgun => {
+                            ([0.45, 0.96, 1.0, 0.95], 20.0)
+                        }
+                        ProjectileKind::Plasma => ([0.50, 0.88, 1.0, 0.95], 19.0),
+                        ProjectileKind::Missile => ([1.0, 0.85, 0.65, 0.92], 17.0),
+                        ProjectileKind::Shell => ([1.0, 0.96, 0.88, 1.0], 22.0),
+                        _ => ([1.0, 0.95, 0.80, 0.92], 12.0),
+                    };
+                    let sz = base_sz * scale;
+                    let key = if self.rng.next_f32() < 0.5 {
+                        "fx_muzzle_0"
+                    } else {
+                        "fx_muzzle_1"
+                    };
+                    // Crisp multi-petal pixel-art cannon muzzle blast!
+                    self.push_sprite_fx(SpriteEffect {
+                        pos: pos + fwd * (sz * 0.32),
+                        vel: fwd * 10.0,
+                        drag: 2.0,
                         angle,
-                        size: Vec2::new(len, wid),
-                        grow: -18.0 * scale,
-                        color: col,
-                        life: 0.085,
-                        max_life: 0.085,
-                        shape: 4,
+                        spin: 0.0,
+                        size: Vec2::new(sz, sz),
+                        grow: -24.0 * scale,
+                        tint,
+                        life: 0.09,
+                        max_life: 0.09,
+                        anim: SpriteAnimKind::Static(key),
+                        custom_key: None,
+                        fade_out: true,
                     });
-                    // Subtle gunsmoke puff for ballistic cannons & rifles
+                    // Crisp volumetric pixel gunsmoke puff for cannons, rifles & rockets
                     if matches!(
                         kind,
                         ProjectileKind::Bullet | ProjectileKind::Shell | ProjectileKind::Missile
                     ) {
-                        self.push_particle(Particle {
-                            pos: pos + fwd * (len * 0.25),
-                            vel: fwd * 22.0,
-                            angle,
-                            size: Vec2::splat(3.5 * scale),
-                            grow: 10.0 * scale,
-                            color: [0.68, 0.68, 0.66, 0.36],
-                            life: 0.28,
-                            max_life: 0.28,
-                            shape: 0,
+                        let sv = (self.rng.next_f32() * 3.0) as u8;
+                        let smoke_spd = 20.0 + self.rng.range_f32(0.0, 14.0);
+                        let smoke_ang = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                        let smoke_spin = self.rng.range_f32(-1.4, 1.4);
+                        self.push_sprite_fx(SpriteEffect {
+                            pos: pos + fwd * (sz * 0.25),
+                            vel: fwd * smoke_spd,
+                            drag: 3.0,
+                            angle: smoke_ang,
+                            spin: smoke_spin,
+                            size: Vec2::splat(6.5 * scale),
+                            grow: 14.0 * scale,
+                            tint: [0.76, 0.74, 0.70, 0.52],
+                            life: 0.36,
+                            max_life: 0.36,
+                            anim: SpriteAnimKind::SmokePuff(sv),
+                            custom_key: None,
+                            fade_out: true,
                         });
                     }
                 }
@@ -245,79 +377,228 @@ impl VfxSystem {
                         max_life: 0.06,
                     });
                 }
+                VfxEvent::HitImpact {
+                    pos,
+                    kind,
+                    on_water,
+                } => {
+                    let ang = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                    match kind {
+                        ProjectileKind::Laser | ProjectileKind::Plasma | ProjectileKind::Railgun => {
+                            let sz = if kind == ProjectileKind::Railgun { 34.0 } else { 22.0 };
+                            self.push_sprite_fx(SpriteEffect {
+                                pos,
+                                vel: Vec2::ZERO,
+                                drag: 0.0,
+                                angle: ang,
+                                spin: 0.0,
+                                size: Vec2::splat(sz),
+                                grow: 10.0,
+                                tint: [1.0, 1.0, 1.0, 1.0],
+                                life: 0.24,
+                                max_life: 0.24,
+                                anim: SpriteAnimKind::EnergyImpact,
+                                custom_key: None,
+                                fade_out: false,
+                            });
+                        }
+                        ProjectileKind::Bullet => {
+                            // Crisp 4-frame metal ricochet spark burst + tiny hot spark streaks
+                            self.push_sprite_fx(SpriteEffect {
+                                pos,
+                                vel: Vec2::ZERO,
+                                drag: 0.0,
+                                angle: ang,
+                                spin: 0.0,
+                                size: Vec2::splat(16.0),
+                                grow: 4.0,
+                                tint: [1.0, 1.0, 1.0, 0.96],
+                                life: 0.18,
+                                max_life: 0.18,
+                                anim: SpriteAnimKind::MetalSparks,
+                                custom_key: None,
+                                fade_out: false,
+                            });
+                        }
+                        _ => {
+                            let anim = if on_water {
+                                SpriteAnimKind::WaterSplash
+                            } else {
+                                SpriteAnimKind::HeExplosion
+                            };
+                            self.push_sprite_fx(SpriteEffect {
+                                pos,
+                                vel: Vec2::ZERO,
+                                drag: 0.0,
+                                angle: ang,
+                                spin: 0.0,
+                                size: Vec2::splat(26.0),
+                                grow: 12.0,
+                                tint: [1.0, 1.0, 1.0, 1.0],
+                                life: 0.34,
+                                max_life: 0.34,
+                                anim,
+                                custom_key: None,
+                                fade_out: false,
+                            });
+                        }
+                    }
+                }
                 VfxEvent::Explosion {
                     pos,
                     radius,
                     on_water,
                 } => {
-                    // Scorch crater on land, water plume on sea
+                    let ang = self.rng.range_f32(0.0, std::f32::consts::TAU);
                     if !on_water {
-                        let ang = self.rng.range_f32(0.0, 6.28);
-                        self.push_decal(Particle {
+                        // 1) Crisp pixel-art ground blast crater decal (persists 22s!)
+                        let crater_key = if self.rng.next_f32() < 0.5 {
+                            "fx_crater_0"
+                        } else {
+                            "fx_crater_1"
+                        };
+                        let crater_sz = (radius * 1.45).clamp(14.0, 56.0);
+                        self.push_sprite_decal(SpriteEffect {
                             pos,
                             vel: Vec2::ZERO,
+                            drag: 0.0,
                             angle: ang,
-                            size: Vec2::splat((radius * 1.15).clamp(10.0, 44.0)),
+                            spin: 0.0,
+                            size: Vec2::splat(crater_sz),
                             grow: 0.0,
-                            color: [0.08, 0.07, 0.06, 0.55],
-                            life: 16.0,
-                            max_life: 16.0,
-                            shape: 0,
+                            tint: [1.0, 1.0, 1.0, 0.85],
+                            life: 22.0,
+                            max_life: 22.0,
+                            anim: SpriteAnimKind::Static(crater_key),
+                            custom_key: None,
+                            fade_out: true,
+                        });
+
+                        // 2) Main 6-frame pixel-art HE fireball!
+                        let exp_sz = (radius * 2.25).clamp(24.0, 118.0);
+                        let exp_life = (0.36 + radius * 0.004).clamp(0.36, 0.62);
+                        self.push_sprite_fx(SpriteEffect {
+                            pos,
+                            vel: Vec2::ZERO,
+                            drag: 0.0,
+                            angle: ang,
+                            spin: 0.0,
+                            size: Vec2::splat(exp_sz),
+                            grow: radius * 0.55,
+                            tint: [1.0, 1.0, 1.0, 1.0],
+                            life: exp_life,
+                            max_life: exp_life,
+                            anim: SpriteAnimKind::HeExplosion,
+                            custom_key: None,
+                            fade_out: false,
+                        });
+
+                        // 3) Secondary offset fireballs for heavy shells, bombs & capital deaths!
+                        if radius >= 24.0 {
+                            let subs = if radius >= 38.0 { 3 } else { 2 };
+                            for s in 0..subs {
+                                let sa = ang + s as f32 * 2.1 + self.rng.range_f32(-0.35, 0.35);
+                                let off = angle_to_vec2(sa) * self.rng.range_f32(radius * 0.25, radius * 0.55);
+                                let slife = exp_life * self.rng.range_f32(0.75, 1.12);
+                                let sub_sz = exp_sz * self.rng.range_f32(0.55, 0.78);
+                                self.push_sprite_fx(SpriteEffect {
+                                    pos: pos + off,
+                                    vel: angle_to_vec2(sa) * 14.0,
+                                    drag: 2.5,
+                                    angle: sa,
+                                    spin: 0.0,
+                                    size: Vec2::splat(sub_sz),
+                                    grow: radius * 0.35,
+                                    tint: [1.0, 1.0, 1.0, 0.96],
+                                    life: slife,
+                                    max_life: slife,
+                                    anim: SpriteAnimKind::HeExplosion,
+                                    custom_key: None,
+                                    fade_out: false,
+                                });
+                            }
+                        }
+
+                        // 4) Billowing pixel-art dark smoke plumes drifting outward
+                        let puffs = if radius > 28.0 { 5 } else { 3 };
+                        for i in 0..puffs {
+                            let a = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                            let spd = self.rng.range_f32(20.0, 58.0);
+                            let sz = self.rng.range_f32(10.0, 18.0) * (radius / 26.0).clamp(0.7, 1.7);
+                            let life = self.rng.range_f32(0.65, 1.25);
+                            let pspin = self.rng.range_f32(-1.6, 1.6);
+                            self.push_sprite_fx(SpriteEffect {
+                                pos: pos + angle_to_vec2(a) * (radius * 0.2),
+                                vel: angle_to_vec2(a) * spd,
+                                drag: 2.2,
+                                angle: a,
+                                spin: pspin,
+                                size: Vec2::splat(sz),
+                                grow: 14.0,
+                                tint: [0.26, 0.24, 0.23, 0.72],
+                                life,
+                                max_life: life,
+                                anim: SpriteAnimKind::SmokePuff(i as u8),
+                                custom_key: None,
+                                fade_out: true,
+                            });
+                        }
+
+                        // 5) Hot glowing metal shrapnel streaks shooting outward
+                        let sparks = if radius > 26.0 { 9 } else { 5 };
+                        for _ in 0..sparks {
+                            let a = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                            let spd = self.rng.range_f32(65.0, 175.0);
+                            let slife = self.rng.range_f32(0.18, 0.38);
+                            let slen = self.rng.range_f32(4.0, 8.5);
+                            self.push_particle(Particle {
+                                pos,
+                                vel: angle_to_vec2(a) * spd,
+                                angle: a,
+                                size: Vec2::new(slen, 1.5),
+                                grow: -4.0,
+                                color: [1.0, 0.80, 0.26, 0.96],
+                                life: slife,
+                                max_life: slife,
+                                shape: 2,
+                            });
+                        }
+                    } else {
+                        // Naval water impact: 5-frame pixel-art foaming water geyser!
+                        let wsp_sz = (radius * 2.4).clamp(26.0, 120.0);
+                        let wsp_life = (0.42 + radius * 0.004).clamp(0.42, 0.65);
+                        self.push_sprite_fx(SpriteEffect {
+                            pos,
+                            vel: Vec2::ZERO,
+                            drag: 0.0,
+                            angle: ang,
+                            spin: 0.0,
+                            size: Vec2::splat(wsp_sz),
+                            grow: radius * 0.6,
+                            tint: [1.0, 1.0, 1.0, 0.96],
+                            life: wsp_life,
+                            max_life: wsp_life,
+                            anim: SpriteAnimKind::WaterSplash,
+                            custom_key: None,
+                            fade_out: false,
                         });
                     }
-                    // Shockwave ring
-                    self.push_particle(Particle {
-                        pos,
-                        vel: Vec2::ZERO,
-                        angle: 0.0,
-                        size: Vec2::splat(radius * 0.6),
-                        grow: radius * 3.8,
-                        color: if on_water {
-                            [0.75, 0.92, 1.0, 0.85]
-                        } else {
-                            [1.0, 0.72, 0.28, 0.85]
-                        },
-                        life: 0.30,
-                        max_life: 0.30,
-                        shape: 1,
-                    });
-                    // Core fireball / water geyser
-                    self.push_particle(Particle {
-                        pos,
-                        vel: Vec2::ZERO,
-                        angle: 0.0,
-                        size: Vec2::splat(radius * 0.95),
-                        grow: radius * 1.4,
-                        color: if on_water {
-                            [0.85, 0.96, 1.0, 0.90]
-                        } else {
-                            [1.0, 0.48, 0.14, 0.95]
-                        },
-                        life: 0.36,
-                        max_life: 0.36,
-                        shape: 0,
-                    });
-                    // Debris / smoke puffs
-                    let puffs = if radius > 25.0 { 6 } else { 3 };
-                    for _ in 0..puffs {
-                        let a = self.rng.range_f32(0.0, std::f32::consts::TAU);
-                        let spd = self.rng.range_f32(18.0, 65.0);
-                        let sz = self.rng.range_f32(4.0, 9.0);
-                        let life = self.rng.range_f32(0.45, 0.85);
+                    // Crisp thin shockwave ring for heavy blasts
+                    if radius >= 22.0 {
                         self.push_particle(Particle {
                             pos,
-                            vel: angle_to_vec2(a) * spd,
-                            angle: a,
-                            size: Vec2::splat(sz),
-                            grow: 8.0,
+                            vel: Vec2::ZERO,
+                            angle: 0.0,
+                            size: Vec2::splat(radius * 0.7),
+                            grow: radius * 3.8,
                             color: if on_water {
-                                [0.70, 0.88, 0.98, 0.65]
+                                [0.75, 0.94, 1.0, 0.65]
                             } else {
-                                [0.22, 0.20, 0.20, 0.65]
+                                [1.0, 0.78, 0.38, 0.55]
                             },
-                            life,
-                            max_life: 0.85,
-                            shape: 0,
+                            life: 0.26,
+                            max_life: 0.26,
+                            shape: 5,
                         });
                     }
                 }
@@ -652,21 +933,44 @@ impl VfxSystem {
                 col[1] = col[1] * 0.45 + terrain_dust[1] * 0.55;
                 col[2] = col[2] * 0.45 + terrain_dust[2] * 0.55;
             }
-            let p = Particle {
-                pos,
-                vel: angle_to_vec2(a) * spd,
-                angle: a,
-                size: Vec2::new(tpl.size[0] * scale, tpl.size[1] * scale),
-                grow: tpl.grow * scale,
-                color: col,
-                life,
-                max_life: life,
-                shape,
-            };
-            if tpl.decal {
-                self.push_decal(p);
+            if let Some(ref skey) = tpl.sprite_key {
+                let fx = SpriteEffect {
+                    pos,
+                    vel: angle_to_vec2(a) * spd,
+                    drag: 1.6,
+                    angle: self.rng.range_f32(0.0, std::f32::consts::TAU),
+                    spin: self.rng.range_f32(-1.4, 1.4),
+                    size: Vec2::new(tpl.size[0] * scale, tpl.size[1] * scale),
+                    grow: tpl.grow * scale,
+                    tint: col,
+                    life,
+                    max_life: life,
+                    anim: SpriteAnimKind::SmokePuff(0),
+                    custom_key: Some(skey.clone()),
+                    fade_out: true,
+                };
+                if tpl.decal {
+                    self.push_sprite_decal(fx);
+                } else {
+                    self.push_sprite_fx(fx);
+                }
             } else {
-                self.push_particle(p);
+                let p = Particle {
+                    pos,
+                    vel: angle_to_vec2(a) * spd,
+                    angle: a,
+                    size: Vec2::new(tpl.size[0] * scale, tpl.size[1] * scale),
+                    grow: tpl.grow * scale,
+                    color: col,
+                    life,
+                    max_life: life,
+                    shape,
+                };
+                if tpl.decal {
+                    self.push_decal(p);
+                } else {
+                    self.push_particle(p);
+                }
             }
         }
     }
@@ -830,10 +1134,32 @@ impl VfxSystem {
     pub fn update(&mut self, dt: f32) {
         update_list(&mut self.decals, dt);
         update_list(&mut self.particles, dt);
+        update_sprite_list(&mut self.sprite_decals, dt);
+        update_sprite_list(&mut self.sprite_effects, dt);
         for b in &mut self.beams {
             b.life -= dt;
         }
         self.beams.retain(|b| b.life > 0.0);
+    }
+}
+
+fn update_sprite_list(list: &mut Vec<SpriteEffect>, dt: f32) {
+    let mut i = 0;
+    while i < list.len() {
+        let fx = &mut list[i];
+        fx.life -= dt;
+        if fx.life <= 0.0 {
+            list.swap_remove(i);
+            continue;
+        }
+        if fx.drag > 0.0 {
+            let damp = (1.0 - fx.drag * dt).max(0.0);
+            fx.vel *= damp;
+        }
+        fx.pos += fx.vel * dt;
+        fx.angle += fx.spin * dt;
+        fx.size = (fx.size + Vec2::splat(fx.grow * dt)).max(Vec2::splat(1.0));
+        i += 1;
     }
 }
 

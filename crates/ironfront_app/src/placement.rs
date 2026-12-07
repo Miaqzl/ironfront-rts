@@ -58,7 +58,23 @@ pub fn compute_build_line_positions(
     out
 }
 
-/// Checks terrain passability across every cell of the building's footprint AND non-overlap with existing structures.
+/// Snap building cursor to grid OR directly onto the nearest strategic mineral vein if `requires_resource_node`.
+pub fn snap_building_for_def(
+    world: &SimWorld,
+    world_pos: Vec2,
+    grid_size: f32,
+    def: &UnitDef,
+) -> Vec2 {
+    if def.requires_resource_node {
+        if let Some(vein) = world.map.find_nearest_resource_node(world_pos, 115.0) {
+            return vein;
+        }
+    }
+    snap_building_to_grid(world_pos, true, grid_size, def.effective_footprint_tiles(grid_size))
+}
+
+/// Checks terrain passability across every cell of the building's footprint, strategic resource vein requirement,
+/// AND non-overlap with existing structures.
 pub fn is_building_placement_valid(
     world: &SimWorld,
     registry: &DataRegistry,
@@ -66,6 +82,11 @@ pub fn is_building_placement_valid(
     def: &UnitDef,
     grid_size: f32,
 ) -> bool {
+    if def.requires_resource_node
+        && world.map.find_nearest_resource_node(center, 24.0).is_none()
+    {
+        return false;
+    }
     let [fw, fh] = def.effective_footprint_tiles(grid_size);
     let g = grid_size.max(8.0);
     let start_x = center.x - (fw as f32 * g) * 0.5 + g * 0.5;

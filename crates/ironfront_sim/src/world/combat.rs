@@ -1027,6 +1027,19 @@ impl SimWorld {
                     shield_pierce,
                     registry,
                 );
+                if self.vfx_events.len() < 8000 {
+                    let on_water = self.map.terrain_at_world(pos).is_water();
+                    let pkind = registry
+                        .get(source_def)
+                        .weapons
+                        .get(weapon_idx as usize)
+                        .map_or(ironfront_data::ProjectileKind::Bullet, |w| w.projectile_kind);
+                    self.vfx_events.push(VfxEvent::HitImpact {
+                        pos,
+                        kind: pkind,
+                        on_water,
+                    });
+                }
             }
         }
 
@@ -1114,11 +1127,27 @@ impl SimWorld {
             self.faction_stats[sf].damage_dealt += total_dealt as f64;
         }
 
+        // Throttled battlefield UnderAttack alert (once every ~6 seconds per faction!)
+        let tf_alert = target_faction.0 as usize;
+        if total_dealt > 1.0
+            && tf_alert < MAX_FACTIONS
+            && self.tick.saturating_sub(self.last_attack_alert_tick[tf_alert]) >= 180
+        {
+            self.last_attack_alert_tick[tf_alert] = self.tick;
+            self.battle_alerts.push(crate::events::BattleAlert {
+                faction: target_faction,
+                kind: crate::events::BattleAlertKind::UnderAttack,
+                pos: target_pos,
+                def_id: self.units.def_id[target_idx],
+            });
+        }
+
         if self.units.hp[target_idx] <= 0.0 {
             let on_water = self.map.terrain_at_world(target_pos).is_water();
             let exp_r = def.visual_size * 0.75;
             let bounty_xp = def.cost * 0.25;
             let was_building = def.is_building;
+            let lost_def_id = self.units.def_id[target_idx];
             self.units.despawn(target_idx);
             self.metrics.units_destroyed_total += 1;
 
@@ -1126,6 +1155,12 @@ impl SimWorld {
             if tf < MAX_FACTIONS {
                 if was_building {
                     self.faction_stats[tf].buildings_lost += 1;
+                    self.battle_alerts.push(crate::events::BattleAlert {
+                        faction: target_faction,
+                        kind: crate::events::BattleAlertKind::StructureLost,
+                        pos: target_pos,
+                        def_id: lost_def_id,
+                    });
                 } else {
                     self.faction_stats[tf].units_lost += 1;
                 }

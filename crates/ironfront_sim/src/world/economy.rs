@@ -2,7 +2,7 @@ use glam::Vec2;
 use ironfront_core::{FactionId, UnitDefId, MAX_FACTIONS};
 use ironfront_data::DataRegistry;
 
-use crate::events::{NamedEffectSlot, VfxEvent};
+use crate::events::{BattleAlert, BattleAlertKind, NamedEffectSlot, VfxEvent};
 
 use super::{OrderKind, ShieldAura, SimWorld};
 
@@ -177,6 +177,12 @@ impl SimWorld {
                     if let Some(sh) = &tdef.shield {
                         self.units.shield[tidx] = sh.max_shield;
                     }
+                    self.battle_alerts.push(BattleAlert {
+                        faction: self.units.faction[tidx],
+                        kind: BattleAlertKind::BuildingCompleted,
+                        pos: self.units.pos[tidx],
+                        def_id: self.units.def_id[tidx],
+                    });
                 }
             }
             if self.vfx_events.len() < 7500 {
@@ -208,6 +214,12 @@ impl SimWorld {
             if fidx < MAX_FACTIONS {
                 self.faction_stats[fidx].units_produced += 1;
             }
+            self.battle_alerts.push(BattleAlert {
+                faction,
+                kind: BattleAlertKind::UnitProduced,
+                pos: spawn_pos,
+                def_id,
+            });
         }
     }
 

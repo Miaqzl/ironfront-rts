@@ -37,6 +37,10 @@ pub struct EffectTemplate {
     pub id: String,
     #[serde(default)]
     pub shape: EffectShape,
+    /// Optional pixel-art sprite key from `SpriteAtlas` (e.g. `"fx_smoke_0"`, `"fx_hit_spark_0"`).
+    /// When set, spawns a crisp textured pixel-art VFX sprite instead of a plain geometric shape!
+    #[serde(default)]
+    pub sprite_key: Option<String>,
     /// RGBA color at spawn (0..1).
     #[serde(default = "default_color_start")]
     pub color_start: [f32; 4],

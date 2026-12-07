@@ -170,7 +170,13 @@ impl SimWorld {
                             (pos.y / TILE_SIZE).round() * TILE_SIZE
                         };
                         let snapped = Vec2::new(sx, sy);
-                        let valid_pos = if self.map.is_passable_world(snapped, def.domain) {
+                        let valid_pos = if def.requires_resource_node {
+                            // Strategic mineral vein enforcement: must sit on an unoccupied vein!
+                            let Some(vein_pos) = self.map.find_nearest_resource_node(snapped, 108.0) else {
+                                continue;
+                            };
+                            vein_pos
+                        } else if self.map.is_passable_world(snapped, def.domain) {
                             snapped
                         } else {
                             self.map.find_nearest_passable(snapped, def.domain)
@@ -243,6 +249,70 @@ impl SimWorld {
                                     self.faction_stats[fidx].credits_spent += def.cost as f64;
                                     self.units.build_queue[idx].push_back(*def_id);
                                 }
+                            }
+                        }
+                    }
+                }
+                SimCommand::CancelProduction {
+                    faction,
+                    factory,
+                    def_id,
+                } => {
+                    if let Some(idx) = self.units.resolve(*factory) {
+                        let owner = self.units.faction[idx];
+                        if self.can_control(*faction, owner) {
+                            // Remove the LAST queued instance of `def_id` (preserves active progress unless it's the only one!)
+                            if let Some(pos_in_q) = self.units.build_queue[idx]
+                                .iter()
+                                .rposition(|&d| d == *def_id)
+                            {
+                                self.units.build_queue[idx].remove(pos_in_q);
+                                if pos_in_q == 0 {
+                                    self.units.build_progress[idx] = 0.0;
+                                }
+                                let def = registry.get(*def_id);
+                                let fidx = owner.0 as usize;
+                                if fidx < self.faction_credits.len() {
+                                    self.faction_credits[fidx] += def.cost;
+                                    self.faction_stats[fidx].credits_spent =
+                                        (self.faction_stats[fidx].credits_spent - def.cost as f64)
+                                            .max(0.0);
+                                }
+                            }
+                        }
+                    }
+                }
+                SimCommand::SellBuilding { faction, buildings } => {
+                    for &buid in buildings {
+                        if let Some(idx) = self.units.resolve(buid) {
+                            let owner = self.units.faction[idx];
+                            let def_id = self.units.def_id[idx];
+                            let def = registry.get(def_id);
+                            if !self.can_control(*faction, owner) || !def.is_building {
+                                continue;
+                            }
+                            let fidx = owner.0 as usize;
+                            let comp = self.units.build_completion[idx];
+                            // Refund any queued units on this factory 100%, plus 75% of building cost (100% if just started blueprint!)
+                            if fidx < self.faction_credits.len() {
+                                while let Some(qdef_id) = self.units.build_queue[idx].pop_front() {
+                                    self.faction_credits[fidx] += registry.get(qdef_id).cost;
+                                }
+                                let refund_rate = if comp < 0.15 { 1.0 } else { 0.75 };
+                                let refund = def.cost * refund_rate;
+                                self.faction_credits[fidx] += refund;
+                            }
+                            let bpos = self.units.pos[idx];
+                            self.units.despawn(idx);
+                            if self.vfx_events.len() < 7800 {
+                                self.vfx_events.push(crate::events::VfxEvent::NamedEffect {
+                                    pos: bpos,
+                                    angle: 0.0,
+                                    def_id,
+                                    weapon_idx: 0,
+                                    slot: crate::events::NamedEffectSlot::WeldSparks,
+                                    scale: 1.8,
+                                });
                             }
                         }
                     }

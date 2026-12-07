@@ -218,7 +218,7 @@ impl StartingForcePreset {
 }
 
 /// Customizable seed map generator parameters.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MapGenConfig {
     pub width: usize,
     pub height: usize,
@@ -237,6 +237,12 @@ pub struct MapGenConfig {
     /// Custom normalized spawn points (0.08..=0.92) for up to 10 factions.
     #[serde(default = "default_custom_spawns")]
     pub custom_spawns: [[f32; 2]; MAX_FACTIONS],
+    /// When true, uses `custom_resource_nodes` normalized (0..1) coordinates instead of generated veins.
+    #[serde(default)]
+    pub use_custom_resource_nodes: bool,
+    /// Map-author custom strategic mineral vein coordinates (normalized 0.04..=0.96).
+    #[serde(default)]
+    pub custom_resource_nodes: Vec<[f32; 2]>,
 }
 
 fn default_custom_spawns() -> [[f32; 2]; MAX_FACTIONS] {
@@ -255,6 +261,8 @@ impl Default for MapGenConfig {
             highland_scale: 1.0,
             use_custom_spawns: false,
             custom_spawns: default_custom_spawns(),
+            use_custom_resource_nodes: false,
+            custom_resource_nodes: Vec::new(),
         }
     }
 }
@@ -301,6 +309,17 @@ pub enum SimCommand {
         factory: UnitId,
         def_id: UnitDefId,
         count: u16,
+    },
+    /// Cancel 1 queued unit of `def_id` on `factory` and refund 100% of its cost!
+    CancelProduction {
+        faction: FactionId,
+        factory: UnitId,
+        def_id: UnitDefId,
+    },
+    /// Sell / reclaim owned buildings for 75% credit refund (100% if barely started blueprint).
+    SellBuilding {
+        faction: FactionId,
+        buildings: Vec<UnitId>,
     },
     SetRallyPoint {
         faction: FactionId,

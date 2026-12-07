@@ -27,7 +27,7 @@ use winit::window::{Window, WindowId};
 use crate::hud::{HudAction, HudState};
 use crate::menu::{AppScreen, MenuAction, MenuState, MenuSubPanel, RebindTarget};
 use crate::placement::{
-    compute_build_line_positions, is_building_placement_valid, snap_building_to_grid,
+    compute_build_line_positions, is_building_placement_valid, snap_building_for_def,
 };
 
 const FIXED_DT: f32 = 1.0 / 30.0;
@@ -255,7 +255,7 @@ impl IronfrontApp {
         fog_enabled: bool,
         slots: &[(FactionId, u8, BotProfile, String, Option<PathBuf>)],
     ) {
-        self.world = SimWorld::new_with_config(map_cfg);
+        self.world = SimWorld::new_with_config(map_cfg.clone());
         self.world.shared_ally_vision = shared_ally_vision;
         self.world.shared_ally_control = shared_ally_control;
         self.world.economy_multiplier = economy_multiplier;
@@ -342,7 +342,11 @@ impl IronfrontApp {
             let g = self.settings.build_grid_size.max(8.0);
             let fp = def.effective_footprint_tiles(g);
             let start_world = self.camera.screen_to_world(start);
-            let line_pts = compute_build_line_positions(start_world, world_pos, g, fp);
+            let line_pts = if def.requires_resource_node {
+                vec![snap_building_for_def(&self.world, world_pos, g, def)]
+            } else {
+                compute_build_line_positions(start_world, world_pos, g, fp)
+            };
             let mut placed_any = false;
             for pt in line_pts {
                 if is_building_placement_valid(&self.world, &self.registry, pt, def, g) {
@@ -626,6 +630,12 @@ impl IronfrontApp {
                 }
                 self.vfx.consume_events(&self.world.vfx_events, &self.registry);
                 if self.screen == AppScreen::InGame {
+                    self.hud_state.ingest_alerts(
+                        &self.world.battle_alerts,
+                        &self.registry,
+                        FactionId::PLAYER,
+                        0.0,
+                    );
                     self.audio.consume_vfx_events(
                         &self.world.vfx_events,
                         &self.registry,
@@ -636,6 +646,8 @@ impl IronfrontApp {
                 self.sim_accum -= FIXED_DT;
                 steps += 1;
             }
+            self.hud_state
+                .ingest_alerts(&[], &self.registry, FactionId::PLAYER, dt);
             self.vfx.update_unit_emitters_and_trails(
                 &self.world,
                 &self.registry,
@@ -773,11 +785,13 @@ impl IronfrontApp {
             let def = self.registry.get(bdef);
             let fp = def.effective_footprint_tiles(grid_sz);
             let end_w = self.camera.screen_to_world(self.mouse_screen);
-            let pts = if let Some(s) = self.left_drag_start {
+            let pts = if def.requires_resource_node {
+                vec![snap_building_for_def(&self.world, end_w, grid_sz, def)]
+            } else if let Some(s) = self.left_drag_start {
                 let start_w = self.camera.screen_to_world(s);
                 compute_build_line_positions(start_w, end_w, grid_sz, fp)
             } else {
-                vec![snap_building_to_grid(end_w, true, grid_sz, fp)]
+                vec![snap_building_for_def(&self.world, end_w, grid_sz, def)]
             };
             for wp in pts {
                 let valid =
@@ -901,7 +915,7 @@ impl IronfrontApp {
                         }
                     }
                     if active_slots.len() >= 2 {
-                        let map_cfg = self.menu_state.map_cfg;
+                        let map_cfg = self.menu_state.map_cfg.clone();
                         let credits = self.menu_state.skirmish_credits;
                         let econ = self.menu_state.economy_multiplier;
                         let sav = self.menu_state.shared_ally_vision;
@@ -1125,17 +1139,97 @@ impl IronfrontApp {
                         self.audio.play_ui(SfxKind::UiClick);
                     }
                 }
-                HudAction::QueueUnit {
-                    factory,
-                    def_id,
-                    count,
-                } => {
-                    self.pending_cmds.push(SimCommand::QueueProduction {
-                        faction: FactionId::PLAYER,
-                        factory,
-                        def_id,
-                        count,
-                    });
+                HudAction::QueueUnitMulti { def_id, count } => {
+                    // Load-balanced production across ALL selected capable factories (shortest queue first!)
+                    let mut factories: Vec<(UnitId, usize)> = self
+                        .selected
+                        .iter()
+                        .filter_map(|&uid| {
+                            let idx = self.world.units.resolve(uid)?;
+                            if !self
+                                .world
+                                .can_control(FactionId::PLAYER, self.world.units.faction[idx])
+                                || self.world.units.build_completion[idx] < 0.99
+                            {
+                                return None;
+                            }
+                            let fdef_id = self.world.units.def_id[idx];
+                            if !self.registry.producible_ids(fdef_id).contains(&def_id) {
+                                return None;
+                            }
+                            Some((uid, self.world.units.build_queue[idx].len()))
+                        })
+                        .collect();
+                    if !factories.is_empty() {
+                        for _ in 0..count {
+                            if let Some(best) = factories.iter_mut().min_by_key(|(_, q)| *q) {
+                                best.1 += 1;
+                                self.pending_cmds.push(SimCommand::QueueProduction {
+                                    faction: FactionId::PLAYER,
+                                    factory: best.0,
+                                    def_id,
+                                    count: 1,
+                                });
+                            }
+                        }
+                        self.audio.play_ui(SfxKind::UiClick);
+                    }
+                }
+                HudAction::CancelUnitMulti { def_id } => {
+                    // Cancel 1 queued unit from the selected factory with the longest queue of `def_id` (100% refund!)
+                    let best_factory = self
+                        .selected
+                        .iter()
+                        .filter_map(|&uid| {
+                            let idx = self.world.units.resolve(uid)?;
+                            if !self
+                                .world
+                                .can_control(FactionId::PLAYER, self.world.units.faction[idx])
+                            {
+                                return None;
+                            }
+                            let cnt = self.world.units.build_queue[idx]
+                                .iter()
+                                .filter(|&&q| q == def_id)
+                                .count();
+                            (cnt > 0).then_some((uid, cnt))
+                        })
+                        .max_by_key(|(_, cnt)| *cnt)
+                        .map(|(uid, _)| uid);
+                    if let Some(factory) = best_factory {
+                        self.pending_cmds.push(SimCommand::CancelProduction {
+                            faction: FactionId::PLAYER,
+                            factory,
+                            def_id,
+                        });
+                        self.audio.play_ui(SfxKind::UiClick);
+                    }
+                }
+                HudAction::SellSelectedBuildings => {
+                    let blds: Vec<UnitId> = self
+                        .selected
+                        .iter()
+                        .copied()
+                        .filter(|&uid| {
+                            self.world.units.resolve(uid).is_some_and(|idx| {
+                                self.world
+                                    .can_control(FactionId::PLAYER, self.world.units.faction[idx])
+                                    && self.registry.get(self.world.units.def_id[idx]).is_building
+                            })
+                        })
+                        .collect();
+                    if !blds.is_empty() {
+                        self.pending_cmds.push(SimCommand::SellBuilding {
+                            faction: FactionId::PLAYER,
+                            buildings: blds,
+                        });
+                        self.audio.play_ui(SfxKind::OrderAck);
+                    }
+                }
+                HudAction::JumpCameraTo(target_pos) => {
+                    self.camera.pos = target_pos;
+                    self.camera
+                        .clamp_to_world(self.world.map.world_width(), self.world.map.world_height());
                     self.audio.play_ui(SfxKind::UiClick);
                 }
                 HudAction::StartPlaceBuilding(def_id) => {
@@ -1160,7 +1254,7 @@ impl IronfrontApp {
                     self.audio.play_ui(SfxKind::OrderAck);
                 }
                 HudAction::ResetBattle => {
-                    let map_cfg = self.menu_state.map_cfg;
+                    let map_cfg = self.menu_state.map_cfg.clone();
                     let cred = self.menu_state.skirmish_credits;
                     let econ = self.menu_state.economy_multiplier;
                     let shared = self.menu_state.shared_ally_vision;
@@ -1192,12 +1286,7 @@ impl IronfrontApp {
     fn handle_hotkey(&mut self, code: KeyCode) {
         // Handle key rebinding in Settings panel
         if let Some(target) = self.menu_state.rebinding {
-            if code == KeyCode::F9 && self.screen == AppScreen::InGame {
-            self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
-            self.audio.play_ui(SfxKind::UiClick);
-            return;
-        }
-        if code == KeyCode::Escape {
+            if code == KeyCode::Escape {
                 self.menu_state.rebinding = None;
                 return;
             }
@@ -1216,12 +1305,7 @@ impl IronfrontApp {
         }
 
         if self.screen == AppScreen::MainMenu {
-            if code == KeyCode::F9 && self.screen == AppScreen::InGame {
-            self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
-            self.audio.play_ui(SfxKind::UiClick);
-            return;
-        }
-        if code == KeyCode::Escape {
+            if code == KeyCode::Escape {
                 self.menu_state.sub_panel = MenuSubPanel::None;
             }
             return;
@@ -1230,6 +1314,37 @@ impl IronfrontApp {
         if code == KeyCode::F9 && self.screen == AppScreen::InGame {
             self.hud_state.show_mount_gizmos = !self.hud_state.show_mount_gizmos;
             self.audio.play_ui(SfxKind::UiClick);
+            return;
+        }
+        if code == KeyCode::Tab && self.screen == AppScreen::InGame {
+            if let Some(pos) = self.hud_state.last_alert_pos {
+                self.camera.pos = pos;
+                self.camera
+                    .clamp_to_world(self.world.map.world_width(), self.world.map.world_height());
+                self.audio.play_ui(SfxKind::UiClick);
+            }
+            return;
+        }
+        if code == KeyCode::Delete && self.screen == AppScreen::InGame && !self.menu_state.pause_open {
+            let blds: Vec<UnitId> = self
+                .selected
+                .iter()
+                .copied()
+                .filter(|&uid| {
+                    self.world.units.resolve(uid).is_some_and(|idx| {
+                        self.world
+                            .can_control(FactionId::PLAYER, self.world.units.faction[idx])
+                            && self.registry.get(self.world.units.def_id[idx]).is_building
+                    })
+                })
+                .collect();
+            if !blds.is_empty() {
+                self.pending_cmds.push(SimCommand::SellBuilding {
+                    faction: FactionId::PLAYER,
+                    buildings: blds,
+                });
+                self.audio.play_ui(SfxKind::OrderAck);
+            }
             return;
         }
         if code == KeyCode::Escape {

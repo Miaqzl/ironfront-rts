@@ -17,27 +17,40 @@ use ironfront_sim::{
     discover_external_bots, list_replays, list_saves, BotProfile, DiscoveredBot, SavedEntryMeta,
 };
 
-/// Apply Ironfront's bespoke dark-gunmetal military tactical HUD theme.
+/// Apply Ironfront's cohesive Modern Military Command Console theme
+/// (matte olive-gunmetal armor plating, crisp 1px riveted steel borders, sharp 1px corners, military amber/emerald accents).
 pub fn apply_military_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let v = &mut style.visuals;
     v.dark_mode = true;
-    v.panel_fill = Color32::from_rgba_unmultiplied(14, 19, 26, 238);
-    v.window_fill = Color32::from_rgba_unmultiplied(15, 21, 29, 238);
-    v.window_stroke = Stroke::new(1.2_f32, Color32::from_rgb(62, 92, 120));
-    v.window_rounding = egui::Rounding::same(3.0);
-    v.widgets.noninteractive.bg_fill = Color32::from_rgb(20, 28, 38);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(212, 224, 236));
-    v.widgets.inactive.bg_fill = Color32::from_rgb(26, 37, 50);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(24, 34, 46);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(56, 82, 108));
-    v.widgets.inactive.rounding = egui::Rounding::same(2.0);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(38, 58, 78);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(240, 184, 60));
-    v.widgets.active.bg_fill = Color32::from_rgb(52, 82, 110);
-    v.widgets.active.bg_stroke = Stroke::new(1.4_f32, Color32::from_rgb(255, 206, 84));
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(46, 108, 162, 220);
-    v.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(130, 210, 255));
+    v.panel_fill = Color32::from_rgba_unmultiplied(20, 24, 20, 242);
+    v.window_fill = Color32::from_rgba_unmultiplied(22, 26, 21, 244);
+    v.window_stroke = Stroke::new(1.5_f32, Color32::from_rgb(76, 86, 70));
+    v.window_rounding = egui::Rounding::same(1.0);
+    v.window_shadow = egui::epaint::Shadow {
+        offset: egui::vec2(2.0, 3.0),
+        blur: 6.0,
+        spread: 0.0,
+        color: Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+    };
+    v.widgets.noninteractive.bg_fill = Color32::from_rgb(26, 31, 25);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(56, 64, 52));
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(214, 220, 206));
+    v.widgets.noninteractive.rounding = egui::Rounding::same(1.0);
+    v.widgets.inactive.bg_fill = Color32::from_rgb(33, 39, 31);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(28, 33, 27);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(74, 84, 68));
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(218, 224, 210));
+    v.widgets.inactive.rounding = egui::Rounding::same(1.0);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(48, 57, 43);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(228, 178, 62));
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(245, 248, 238));
+    v.widgets.hovered.rounding = egui::Rounding::same(1.0);
+    v.widgets.active.bg_fill = Color32::from_rgb(60, 72, 52);
+    v.widgets.active.bg_stroke = Stroke::new(1.4_f32, Color32::from_rgb(250, 202, 78));
+    v.widgets.active.rounding = egui::Rounding::same(1.0);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(64, 118, 62, 225);
+    v.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(148, 232, 134));
     ctx.set_style(style);
 }
 
@@ -120,6 +133,8 @@ pub struct MenuState {
     pub pause_open: bool,
     pub map_cfg: MapGenConfig,
     pub editing_spawn_slot: Option<usize>,
+    pub editing_resource_nodes: bool,
+    pub preview_resource_nodes: Vec<[f32; 2]>,
     pub discovered_bots: Vec<DiscoveredBot>,
     pub skirmish_credits: f32,
     pub economy_multiplier: f32,
@@ -156,6 +171,8 @@ impl Default for MenuState {
             pause_open: false,
             map_cfg: MapGenConfig::default(),
             editing_spawn_slot: None,
+            editing_resource_nodes: false,
+            preview_resource_nodes: Vec::new(),
             discovered_bots,
             skirmish_credits: 2500.0,
             economy_multiplier: 1.0,

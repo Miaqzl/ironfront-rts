@@ -18,6 +18,9 @@ pub struct GameMap {
     pub ramp_mask: Vec<f32>,
     /// Guaranteed buildable, open spawn world coordinates for up to 10 factions.
     pub spawn_points: [Vec2; MAX_FACTIONS],
+    /// Strategic resource mineral vein coordinates (snapped to 32px grid for 2x2 extractors).
+    #[serde(default)]
+    pub resource_nodes: Vec<Vec2>,
 }
 
 impl GameMap {
@@ -369,7 +372,7 @@ impl GameMap {
             }
         }
 
-        Self {
+        let mut map = Self {
             width,
             height,
             preset,
@@ -378,7 +381,186 @@ impl GameMap {
             moisture,
             ramp_mask,
             spawn_points,
+            resource_nodes: Vec::new(),
+        };
+
+        // Populate strategic resource veins (custom map-author veins OR balanced symmetric official veins!)
+        let ww = map.world_width();
+        let wh = map.world_height();
+        let min_sep_sq = 112.0 * 112.0;
+        let try_add_vein = |nodes: &mut Vec<Vec2>, map: &mut Self, raw: Vec2, force_clear: bool| {
+            let p = Self::snap_resource_node(Vec2::new(
+                raw.x.clamp(TILE_SIZE * 4.0, ww - TILE_SIZE * 4.0),
+                raw.y.clamp(TILE_SIZE * 4.0, wh - TILE_SIZE * 4.0),
+            ));
+            if nodes.iter().any(|n| n.distance_squared(p) < min_sep_sq) {
+                return;
+            }
+            if map.spawn_points.iter().any(|sp| sp.distance_squared(p) < 86.0 * 86.0) {
+                return;
+            }
+            let (tx, ty) = map.world_to_tile(p);
+            if force_clear {
+                // Ensure the 2x2 mineral pit sits cleanly on dry buildable land
+                let dry_tile = if preset == MapPreset::FrozenFrontier {
+                    TerrainType::Snow
+                } else {
+                    TerrainType::Grass
+                };
+                for oy in -2i32..=2 {
+                    for ox in -2i32..=2 {
+                        let nx = (tx as i32 + ox).clamp(1, width as i32 - 2) as usize;
+                        let ny = (ty as i32 + oy).clamp(1, height as i32 - 2) as usize;
+                        let tidx = ny * width + nx;
+                        if !map.tiles[tidx].is_passable(MovementDomain::Building) {
+                            map.tiles[tidx] = dry_tile;
+                            map.elevation[tidx] = 0.50;
+                        }
+                    }
+                }
+                nodes.push(p);
+            } else {
+                // Check all 4 tiles of the 2x2 footprint are buildable land
+                let mut ok = true;
+                for oy in -1i32..=0 {
+                    for ox in -1i32..=0 {
+                        let nx = (tx as i32 + ox).clamp(0, width as i32 - 1) as usize;
+                        let ny = (ty as i32 + oy).clamp(0, height as i32 - 1) as usize;
+                        if !map.tiles[ny * width + nx].is_passable(MovementDomain::Building) {
+                            ok = false;
+                        }
+                    }
+                }
+                if ok {
+                    nodes.push(p);
+                }
+            }
+        };
+
+        let mut nodes = Vec::new();
+        if cfg.use_custom_resource_nodes && !cfg.custom_resource_nodes.is_empty() {
+            for &[nu, nv] in &cfg.custom_resource_nodes {
+                try_add_vein(&mut nodes, &mut map, Vec2::new(nu * ww, nv * wh), true);
+            }
+        } else {
+            // 1) Guaranteed 2 starter mineral veins near every spawn point (fair symmetric openings!)
+            let center = Vec2::new(ww * 0.5, wh * 0.5);
+            for i in 0..MAX_FACTIONS {
+                let sp = map.spawn_points[i];
+                let to_c = (center - sp).normalize_or_zero();
+                let perp = Vec2::new(-to_c.y, to_c.x);
+                let v1 = sp - to_c * 96.0 + perp * 112.0;
+                let v2 = sp - to_c * 96.0 - perp * 112.0;
+                try_add_vein(&mut nodes, &mut map, v1, true);
+                try_add_vein(&mut nodes, &mut map, v2, true);
+            }
+            // 2) Official curated & symmetric mid-map expansion + contested center veins!
+            let strategic_norm: &[[f32; 2]] = match preset {
+                MapPreset::ArchipelagoStrait => &[
+                    [0.50, 0.50],
+                    [0.42, 0.17],
+                    [0.58, 0.83],
+                    [0.24, 0.34],
+                    [0.76, 0.66],
+                    [0.34, 0.24],
+                    [0.66, 0.76],
+                    [0.18, 0.66],
+                    [0.82, 0.34],
+                ],
+                MapPreset::TwinShores => &[
+                    [0.32, 0.32],
+                    [0.68, 0.68],
+                    [0.32, 0.68],
+                    [0.68, 0.32],
+                    [0.28, 0.50],
+                    [0.72, 0.50],
+                    [0.42, 0.20],
+                    [0.58, 0.80],
+                    [0.42, 0.80],
+                    [0.58, 0.20],
+                ],
+                MapPreset::UrbanCitadel => &[
+                    [0.50, 0.50],
+                    [0.34, 0.34],
+                    [0.66, 0.66],
+                    [0.66, 0.34],
+                    [0.34, 0.66],
+                    [0.50, 0.26],
+                    [0.50, 0.74],
+                    [0.26, 0.50],
+                    [0.74, 0.50],
+                ],
+                MapPreset::HighlandValleys => &[
+                    [0.50, 0.50],
+                    [0.32, 0.32],
+                    [0.68, 0.68],
+                    [0.34, 0.66],
+                    [0.66, 0.34],
+                    [0.50, 0.28],
+                    [0.50, 0.72],
+                    [0.28, 0.50],
+                    [0.72, 0.50],
+                ],
+                MapPreset::OceanicIslands => &[
+                    [0.50, 0.50],
+                    [0.36, 0.34],
+                    [0.64, 0.66],
+                    [0.36, 0.66],
+                    [0.64, 0.34],
+                    [0.50, 0.28],
+                    [0.50, 0.72],
+                ],
+                MapPreset::FrozenFrontier => &[
+                    [0.50, 0.50],
+                    [0.34, 0.32],
+                    [0.66, 0.68],
+                    [0.34, 0.68],
+                    [0.66, 0.32],
+                    [0.50, 0.24],
+                    [0.50, 0.76],
+                    [0.30, 0.50],
+                    [0.70, 0.50],
+                ],
+                MapPreset::CustomSeed => &[
+                    [0.50, 0.50],
+                    [0.34, 0.34],
+                    [0.66, 0.66],
+                    [0.34, 0.66],
+                    [0.66, 0.34],
+                    [0.50, 0.26],
+                    [0.50, 0.74],
+                    [0.26, 0.50],
+                    [0.74, 0.50],
+                ],
+            };
+            for &[su, sv] in strategic_norm {
+                try_add_vein(&mut nodes, &mut map, Vec2::new(su * ww, sv * wh), false);
+            }
         }
+        map.resource_nodes = nodes;
+        map
+    }
+
+    /// Snaps a world coordinate to the exact 32px grid intersection used by 2x2 Resource Extractors.
+    #[inline]
+    pub fn snap_resource_node(pos: Vec2) -> Vec2 {
+        Vec2::new(
+            (pos.x / TILE_SIZE).round() * TILE_SIZE,
+            (pos.y / TILE_SIZE).round() * TILE_SIZE,
+        )
+    }
+
+    /// Finds the nearest strategic resource vein within `max_dist` world units.
+    pub fn find_nearest_resource_node(&self, pos: Vec2, max_dist: f32) -> Option<Vec2> {
+        let max_d2 = max_dist * max_dist;
+        let mut best: Option<(Vec2, f32)> = None;
+        for &n in &self.resource_nodes {
+            let d2 = n.distance_squared(pos);
+            if d2 <= max_d2 && best.map_or(true, |(_, bd)| d2 < bd) {
+                best = Some((n, d2));
+            }
+        }
+        best.map(|(p, _)| p)
     }
 
     #[inline]

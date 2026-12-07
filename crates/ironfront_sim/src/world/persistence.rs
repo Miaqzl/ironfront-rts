@@ -108,7 +108,7 @@ pub struct ReplayPlayback {
 
 impl ReplayPlayback {
     pub fn start(replay: ReplayFile, registry: &DataRegistry) -> (Self, SimWorld) {
-        let mut world = SimWorld::new_with_config(replay.init.map_cfg);
+        let mut world = SimWorld::new_with_config(replay.init.map_cfg.clone());
         world.shared_ally_vision = replay.init.shared_ally_vision;
         world.shared_ally_control = replay.init.shared_ally_control;
         world.economy_multiplier = replay.init.economy_multiplier;
@@ -205,6 +205,8 @@ impl SimWorld {
             units: save.units,
             projectiles: save.projectiles,
             vfx_events: Vec::with_capacity(8_192),
+            battle_alerts: Vec::with_capacity(64),
+            last_attack_alert_tick: [0; MAX_FACTIONS],
             unit_grid: SpatialHashGrid::new(ww, wh, 64.0),
             proj_grid: SpatialHashGrid::new(ww, wh, 64.0),
             flow_fields: FlowFieldCache::new(32),

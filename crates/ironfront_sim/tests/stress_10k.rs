@@ -217,17 +217,20 @@ fn verify_modder_detail_engine_and_grid_snap() {
     assert!(saw_recoil, "Expected MBT firing to trigger turret & hull recoil");
     assert!(saw_casing, "Expected MBT firing to emit brass casing VFX event");
 
-    // 3. Verify authoritative sim-side grid snapping & overlap rejection
+    // 3. Verify authoritative sim-side strategic resource vein snapping, overlap rejection & SellBuilding refund!
     let eng_id = registry.find_id("combat_engineer").expect("combat_engineer");
     let ext_id = registry.find_id("resource_extractor").expect("resource_extractor");
+    let lf_id = registry.find_id("land_factory").expect("land_factory");
+    let mbt_cost = registry.get(mbt_id).cost;
     world.faction_credits[FactionId::PLAYER.0 as usize] = 5000.0;
-    let build_base = world.map.find_nearest_passable(
-        Vec2::new(800.0, 800.0),
-        mbt_def.domain,
+    assert!(
+        !world.map.resource_nodes.is_empty(),
+        "Generated map must include strategic resource veins"
     );
-    let eng = world.units.spawn(eng_id, &registry, FactionId::PLAYER, build_base, 0.0);
-    // Unaligned coordinates should snap to 32px grid for 2x2 building -> tile edge multiple of 32
-    let raw_pos = build_base + Vec2::new(13.7, -11.2);
+    let vein = world.map.resource_nodes[0];
+    let eng = world.units.spawn(eng_id, &registry, FactionId::PLAYER, vein + Vec2::new(64.0, 0.0), 0.0);
+    // Slightly unaligned click near a vein snaps directly onto the exact 32px mineral vein!
+    let raw_pos = vein + Vec2::new(13.7, -11.2);
     world.apply_commands(
         &[SimCommand::BuildStructure {
             faction: FactionId::PLAYER,
@@ -240,13 +243,13 @@ fn verify_modder_detail_engine_and_grid_snap() {
     let built: Vec<usize> = (0..world.units.len())
         .filter(|&i| world.units.alive[i] && world.units.def_id[i] == ext_id)
         .collect();
-    assert_eq!(built.len(), 1, "First grid-snapped building should succeed");
+    assert_eq!(built.len(), 1, "First extractor on free mineral vein should succeed");
     let snapped = world.units.pos[built[0]];
     assert!(
-        (snapped.x % 32.0).abs() < 0.001 && (snapped.y % 32.0).abs() < 0.001,
-        "2x2 building should snap cleanly to 32px grid intersection, got {snapped:?}"
+        snapped.distance(vein) < 0.01 && (snapped.x % 32.0).abs() < 0.001 && (snapped.y % 32.0).abs() < 0.001,
+        "2x2 extractor must snap cleanly onto mineral vein at 32px grid intersection, got {snapped:?}"
     );
-    // Second building on same tile must be rejected (anti-stacking for players & bots!)
+    // Second building on same vein must be rejected (anti-stacking for players & bots!)
     world.apply_commands(
         &[SimCommand::BuildStructure {
             faction: FactionId::PLAYER,
@@ -261,6 +264,45 @@ fn verify_modder_detail_engine_and_grid_snap() {
         .count();
     assert_eq!(
         built_after, 1,
-        "Overlapping BuildStructure on occupied tile must be rejected"
+        "Overlapping BuildStructure on occupied vein must be rejected"
+    );
+
+    // 4. Verify CancelProduction (100% refund) & SellBuilding (75% refund for completed factory!)
+    let fac_uid = world.units.spawn(lf_id, &registry, FactionId::PLAYER, vein + Vec2::new(192.0, 0.0), 0.0);
+    let credits_before_q = world.credits(FactionId::PLAYER);
+    world.apply_commands(
+        &[SimCommand::QueueProduction {
+            faction: FactionId::PLAYER,
+            factory: fac_uid,
+            def_id: mbt_id,
+            count: 2,
+        }],
+        &registry,
+    );
+    assert!((world.credits(FactionId::PLAYER) - (credits_before_q - mbt_cost * 2.0)).abs() < 0.01);
+    world.apply_commands(
+        &[SimCommand::CancelProduction {
+            faction: FactionId::PLAYER,
+            factory: fac_uid,
+            def_id: mbt_id,
+        }],
+        &registry,
+    );
+    assert!(
+        (world.credits(FactionId::PLAYER) - (credits_before_q - mbt_cost)).abs() < 0.01,
+        "CancelProduction must refund 100% of unit cost"
+    );
+    let credits_before_sell = world.credits(FactionId::PLAYER);
+    let lf_cost = registry.get(lf_id).cost;
+    world.apply_commands(
+        &[SimCommand::SellBuilding {
+            faction: FactionId::PLAYER,
+            buildings: vec![fac_uid],
+        }],
+        &registry,
+    );
+    assert!(
+        (world.credits(FactionId::PLAYER) - (credits_before_sell + lf_cost * 0.75 + mbt_cost)).abs() < 0.01,
+        "SellBuilding must refund 75% building cost + 100% remaining queued units"
     );
 }

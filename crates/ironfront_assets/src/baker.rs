@@ -124,6 +124,32 @@ impl SpriteAtlas {
             });
         }
 
+        // 1b. Built-in pixel-art ordnance, multi-frame explosions, impacts, craters & resource vein
+        //     (also overridable by any modder PNG in `assets/sprites/custom/<key>.png`!)
+        for (key, w, h, rgba) in crate::vfx_sprites::generate_vfx_sprites() {
+            seen.insert(key.to_string(), true);
+            let custom_path = custom_dir.join(format!("{key}.png"));
+            if custom_path.exists() {
+                if let Ok(img) = image::open(&custom_path) {
+                    let rgba_img = img.to_rgba8();
+                    let (cw, ch) = rgba_img.dimensions();
+                    raw_sprites.push(RawSprite {
+                        key: key.to_string(),
+                        width: cw as usize,
+                        height: ch as usize,
+                        rgba: rgba_img.into_raw(),
+                    });
+                    continue;
+                }
+            }
+            raw_sprites.push(RawSprite {
+                key: key.to_string(),
+                width: w,
+                height: h,
+                rgba,
+            });
+        }
+
         // Also ingest any extra modder PNGs in `assets/sprites/custom/*.png`
         if let Ok(entries) = fs::read_dir(&custom_dir) {
             for entry in entries.flatten() {

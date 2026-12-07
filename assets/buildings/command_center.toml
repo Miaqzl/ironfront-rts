@@ -42,16 +42,7 @@ can_hit_sea = true
 can_hit_air = true
 muzzle_offset = 22.0
 
-# ── 指挥中心旋转警戒雷达 & 角标警示灯 + 散热与战损 ──
-[[attachments]]
-name = "hq_radar_bar"
-offset = [-14.0, -14.0]
-size = [14.0, 2.5]
-render_order = 3
-mode = "spin"
-spin_speed = 1.65
-shape_color = [0.76, 0.84, 0.90, 0.92]
-
+# ── 指挥中心角标警示灯 + 散热与战损 ──
 [[attachments]]
 name = "hq_beacon_nw"
 offset = [26.0, -26.0]

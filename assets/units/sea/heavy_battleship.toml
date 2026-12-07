@@ -114,16 +114,7 @@ turret_turn_rate = 6.0
 muzzle_points = [[9.0, -1.8], [9.0, 1.8]]
 muzzle_flash_scale = 0.70
 
-# ── 舰桥旋转搜索雷达 & 双烟囱排烟 / 战损起火 ──
-[[attachments]]
-name = "bridge_radar"
-offset = [4.0, 0.0]
-size = [9.5, 2.0]
-render_order = 4
-mode = "spin"
-spin_speed = 2.3
-shape_color = [0.78, 0.82, 0.86, 0.92]
-
+# ── 双烟囱排烟 / 战损起火 ──
 [[emitters]]
 name = "funnel_port_exhaust"
 offset = [-4.5, -2.5]

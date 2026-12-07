@@ -277,6 +277,9 @@ pub struct UnitDef {
     pub domain: MovementDomain,
     #[serde(default)]
     pub is_building: bool,
+    /// If true, this building MUST be placed on an unoccupied strategic resource vein (`GameMap::resource_nodes`).
+    #[serde(default)]
+    pub requires_resource_node: bool,
     /// Optional explicit grid footprint `[width_tiles, height_tiles]` (e.g. `[2, 2]`, `[4, 2]`).
     /// If omitted, auto-calculated from `radius` and the active build grid size.
     #[serde(default)]

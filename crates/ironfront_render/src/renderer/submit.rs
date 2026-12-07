@@ -224,6 +224,55 @@ impl WorldRenderer {
             }
         }
 
+        // A1. Strategic Resource Veins (64x64 pixel-art mineral pits — visible once terrain is explored!)
+        let vein_uv = atlas.uv("fx_resource_vein");
+        for &node_pos in &world.map.resource_nodes {
+            if self.sprite_scratch.len() >= MAX_SPRITES {
+                break;
+            }
+            if !in_view(node_pos) {
+                continue;
+            }
+            let explored = match overlay.fog_perspective {
+                Some(vf) => world.fog.state_at(vf, node_pos) >= FOG_EXPLORED,
+                None => true,
+            };
+            if !explored {
+                continue;
+            }
+            self.sprite_scratch.push(SpriteInstance {
+                pos: node_pos.to_array(),
+                size: [58.0, 58.0],
+                angle: 0.0,
+                uv_min: vein_uv.uv_min,
+                uv_max: vein_uv.uv_max,
+                team_color: [1.0, 1.0, 1.0, 3.0], // Pure un-tinted pixel ore pit
+            });
+        }
+
+        // A2. Pixel-Art Ground Decals (blast craters, scorch marks — drawn beneath units!)
+        for fx in &vfx.sprite_decals {
+            if self.sprite_scratch.len() >= MAX_SPRITES {
+                break;
+            }
+            if !in_view(fx.pos) || !fog_visible(fx.pos) {
+                continue;
+            }
+            let uv = atlas.uv(fx.sprite_key());
+            let mut a = fx.tint[3];
+            if fx.fade_out {
+                a *= (fx.life / fx.max_life.max(0.001)).clamp(0.0, 1.0);
+            }
+            self.sprite_scratch.push(SpriteInstance {
+                pos: fx.pos.to_array(),
+                size: fx.size.to_array(),
+                angle: fx.angle,
+                uv_min: uv.uv_min,
+                uv_max: uv.uv_max,
+                team_color: [fx.tint[0], fx.tint[1], fx.tint[2], 2.0 + a.clamp(0.0, 1.0)],
+            });
+        }
+
         // B. Units & Buildings (layered: Ground/Sea first, then Air on top with altitude shadows)
         for pass_air in [false, true] {
             for idx in 0..world.units.len() {
@@ -641,44 +690,71 @@ impl WorldRenderer {
             }
         }
 
-        // C. Projectiles (strictly culled inside Fog of War!)
+        // C. Pixel-Art Projectiles (strictly culled inside Fog of War!)
         for p in &world.projectiles {
             if !p.alive
                 || !in_view(p.pos)
                 || !fog_visible(p.pos)
-                || self.overlay_scratch.len() >= MAX_SHAPES
+                || self.sprite_scratch.len() >= MAX_SPRITES
             {
                 continue;
             }
             let angle = p.vel.to_angle();
-            let (col, kind) = match p.kind {
-                ProjectileKind::Bullet => ([1.0, 0.90, 0.45, 0.95], 2),
-                ProjectileKind::Shell => ([1.0, 0.74, 0.26, 0.98], 2),
-                ProjectileKind::Missile => ([1.0, 0.48, 0.18, 1.0], 2),
-                ProjectileKind::Torpedo => ([0.65, 0.95, 1.0, 0.92], 2),
-                ProjectileKind::Laser => ([0.35, 0.95, 1.0, 1.0], 2),
-                ProjectileKind::Plasma => ([0.35, 0.85, 1.0, 0.98], 0),
-                ProjectileKind::Railgun => ([0.55, 0.96, 1.0, 1.0], 2),
-                ProjectileKind::Bomb => ([0.95, 0.35, 0.15, 1.0], 0),
+            let (skey, base_sz) = match p.kind {
+                ProjectileKind::Bullet => ("proj_bullet", 12.0f32),
+                ProjectileKind::Shell => ("proj_shell", 18.0),
+                ProjectileKind::Missile => ("proj_missile", 20.0),
+                ProjectileKind::Torpedo => ("proj_torpedo", 19.0),
+                ProjectileKind::Bomb => ("proj_bomb", 18.0),
+                ProjectileKind::Railgun => ("proj_railgun", 30.0),
+                ProjectileKind::Plasma => ("proj_plasma", 19.0),
+                ProjectileKind::Laser => ("proj_laser", 24.0),
             };
-            if p.height > 1.0 && self.overlay_scratch.len() + 2 < MAX_SHAPES {
-                // Ground shadow for parabolic mortar/artillery arc
+            let caliber_scale = (p.visual_size[0] / 10.0).clamp(0.75, 1.55);
+            let arc_scale = 1.0 + (p.height / 160.0).min(0.45);
+            let sz = base_sz * caliber_scale * arc_scale;
+            if p.height > 1.0 && self.overlay_scratch.len() + 1 < MAX_SHAPES {
+                // Crisp ground shadow for parabolic artillery shells & aerial bombs
                 self.overlay_scratch.push(ShapeInstance {
                     pos: p.pos.to_array(),
-                    size: [p.visual_size[0] * 0.7, p.visual_size[1] * 0.7],
+                    size: [sz * 0.45, sz * 0.25],
                     angle,
                     kind: 0,
                     color: [0.0, 0.0, 0.0, 0.35],
                 });
             }
             let draw_p = p.pos - Vec2::new(0.0, p.height);
-            let arc_scale = 1.0 + (p.height / 160.0).min(0.45);
-            self.overlay_scratch.push(ShapeInstance {
+            let uv = atlas.uv(skey);
+            self.sprite_scratch.push(SpriteInstance {
                 pos: draw_p.to_array(),
-                size: [p.visual_size[0] * arc_scale, p.visual_size[1] * arc_scale],
+                size: [sz, sz],
                 angle,
-                kind,
-                color: col,
+                uv_min: uv.uv_min,
+                uv_max: uv.uv_max,
+                team_color: [1.0, 1.0, 1.0, 3.0], // Pure un-tinted pixel ordnance (2.0 + 1.0 alpha)
+            });
+        }
+
+        // C2. Animated Pixel-Art Explosions, Water Geysers, Ricochet Sparks, Muzzle Blasts & Volumetric Smoke!
+        for fx in &vfx.sprite_effects {
+            if self.sprite_scratch.len() >= MAX_SPRITES {
+                break;
+            }
+            if !in_view(fx.pos) || !fog_visible(fx.pos) {
+                continue;
+            }
+            let uv = atlas.uv(fx.sprite_key());
+            let mut a = fx.tint[3];
+            if fx.fade_out {
+                a *= (fx.life / fx.max_life.max(0.001)).clamp(0.0, 1.0);
+            }
+            self.sprite_scratch.push(SpriteInstance {
+                pos: fx.pos.to_array(),
+                size: fx.size.to_array(),
+                angle: fx.angle,
+                uv_min: uv.uv_min,
+                uv_max: uv.uv_max,
+                team_color: [fx.tint[0], fx.tint[1], fx.tint[2], 2.0 + a.clamp(0.0, 1.0)],
             });
         }
 

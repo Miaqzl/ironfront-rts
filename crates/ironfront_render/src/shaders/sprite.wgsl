@@ -75,6 +75,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.03, 0.05, 0.09, tex.a * abs(in.team_color.a));
     }
 
+    // Pure VFX / Ordnance / Decal sprite mode: team_color.a >= 1.5 encodes (2.0 + alpha)
+    // with direct RGB tinting and zero faction-color glaze!
+    if in.team_color.a >= 1.5 {
+        let a = clamp(in.team_color.a - 2.0, 0.0, 1.0);
+        return vec4<f32>(tex.rgb * in.team_color.rgb, tex.a * a);
+    }
+
     // Chroma-key team-color shading: magenta pixels (R ~= B >> G) adopt full faction color * luminance.
     // For realistic olive/steel sprites without magenta masks, apply a tasteful 14% mid-tone camo glaze
     // so outlines, shadows, and specular highlights stay crisp while factions read naturally up close.

@@ -20,6 +20,8 @@ pub struct BotUnitDefInfo {
     pub display_name: String,
     pub domain: MovementDomain,
     pub is_building: bool,
+    #[serde(default)]
+    pub requires_resource_node: bool,
     pub cost: f32,
     pub build_time: f32,
     pub max_hp: f32,
@@ -50,6 +52,8 @@ pub struct BotMapInfo {
     pub height: usize,
     pub tile_size: f32,
     pub spawn_points: Vec<Vec2>,
+    #[serde(default)]
+    pub resource_nodes: Vec<Vec2>,
     pub terrain: Vec<u8>,
 }
 
@@ -377,6 +381,7 @@ pub fn build_bot_observation(
                         display_name: d.display_name.clone(),
                         domain: d.domain,
                         is_building: d.is_building,
+                        requires_resource_node: d.requires_resource_node,
                         cost: d.cost,
                         build_time: d.build_time,
                         max_hp: d.max_hp,
@@ -410,6 +415,7 @@ pub fn build_bot_observation(
             height: world.map.height,
             tile_size: TILE_SIZE,
             spawn_points: world.map.spawn_points.to_vec(),
+            resource_nodes: world.map.resource_nodes.clone(),
             terrain: world.map.tiles.iter().map(|&t| t as u8).collect(),
         })
     } else {
@@ -449,6 +455,7 @@ pub struct BuiltinTacticalBot {
     last_prod_tick: u64,
     last_wave_tick: u64,
     last_build_tick: u64,
+    known_veins: Vec<Vec2>,
 }
 
 impl BuiltinTacticalBot {
@@ -464,6 +471,7 @@ impl BuiltinTacticalBot {
             last_prod_tick: 0,
             last_wave_tick: 0,
             last_build_tick: 0,
+            known_veins: Vec::new(),
         }
     }
 }
@@ -479,6 +487,11 @@ impl BotController for BuiltinTacticalBot {
         registry: &DataRegistry,
         out_cmds: &mut Vec<SimCommand>,
     ) {
+        if let Some(ref mi) = obs.map_info {
+            if !mi.resource_nodes.is_empty() {
+                self.known_veins = mi.resource_nodes.clone();
+            }
+        }
         let (prod_interval, wave_interval, wave_min_size) = match self.style {
             BotProfile::AggressiveRush => (45, 360, 4),
             BotProfile::TurtleAegis => (75, 900, 14),
@@ -518,15 +531,37 @@ impl BotController for BuiltinTacticalBot {
                     };
                     if let Some(bname) = want {
                         if let Some(bid) = registry.find_id(bname) {
-                            let angle = (obs.tick as f32 * 0.7) % std::f32::consts::TAU;
-                            let dist = 140.0 + ((extractors + turrets) as f32 * 18.0).min(180.0);
-                            let pos = hq.pos + Vec2::new(angle.cos(), angle.sin()) * dist;
-                            out_cmds.push(SimCommand::BuildStructure {
-                                faction: obs.faction,
-                                builders: engineers,
-                                def_id: bid,
-                                pos,
-                            });
+                            let bdef = registry.get(bid);
+                            let build_pos = if bdef.requires_resource_node {
+                                // Pick the closest unoccupied strategic mineral vein!
+                                let mut best: Option<(Vec2, f32)> = None;
+                                for &vn in &self.known_veins {
+                                    let occupied = obs.my_units.iter().any(|u| {
+                                        u.is_building && u.pos.distance_squared(vn) < 42.0 * 42.0
+                                    }) || obs.visible_enemies.iter().any(|u| {
+                                        u.is_building && u.pos.distance_squared(vn) < 42.0 * 42.0
+                                    });
+                                    if !occupied {
+                                        let d2 = vn.distance_squared(hq.pos);
+                                        if best.map_or(true, |(_, bd)| d2 < bd) {
+                                            best = Some((vn, d2));
+                                        }
+                                    }
+                                }
+                                best.map(|(p, _)| p)
+                            } else {
+                                let angle = (obs.tick as f32 * 0.7) % std::f32::consts::TAU;
+                                let dist = 140.0 + ((extractors + turrets) as f32 * 18.0).min(180.0);
+                                Some(hq.pos + Vec2::new(angle.cos(), angle.sin()) * dist)
+                            };
+                            if let Some(pos) = build_pos {
+                                out_cmds.push(SimCommand::BuildStructure {
+                                    faction: obs.faction,
+                                    builders: engineers,
+                                    def_id: bid,
+                                    pos,
+                                });
+                            }
                         }
                     }
                 }
@@ -739,6 +774,8 @@ impl BotController for ExternalProcessBot {
                     | SimCommand::Stop { faction, .. }
                     | SimCommand::BuildStructure { faction, .. }
                     | SimCommand::QueueProduction { faction, .. }
+                    | SimCommand::CancelProduction { faction, .. }
+                    | SimCommand::SellBuilding { faction, .. }
                     | SimCommand::SetRallyPoint { faction, .. } => *faction == obs.faction,
                 };
                 if allowed {

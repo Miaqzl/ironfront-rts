@@ -16,7 +16,7 @@ use ironfront_data::{DataRegistry, ProjectileKind};
 use serde::{Deserialize, Serialize};
 
 use crate::bot_api::{build_bot_observation, BotController, BotProfile, BuiltinTacticalBot};
-use crate::events::VfxEvent;
+use crate::events::{BattleAlert, VfxEvent};
 use crate::flowfield::FlowFieldCache;
 use crate::fog::FogGrid;
 use crate::map::GameMap;
@@ -115,6 +115,8 @@ pub struct SimWorld {
     pub units: UnitStore,
     pub projectiles: Vec<Projectile>,
     pub vfx_events: Vec<VfxEvent>,
+    pub battle_alerts: Vec<BattleAlert>,
+    pub(super) last_attack_alert_tick: [u64; MAX_FACTIONS],
     pub unit_grid: SpatialHashGrid,
     pub proj_grid: SpatialHashGrid,
     pub flow_fields: FlowFieldCache,
@@ -167,7 +169,7 @@ impl SimWorld {
     }
 
     pub fn new_with_config(cfg: MapGenConfig) -> Self {
-        let map = GameMap::generate_with_config(cfg);
+        let map = GameMap::generate_with_config(cfg.clone());
         let ww = map.world_width();
         let wh = map.world_height();
         let fog = FogGrid::new(ww, wh, map.width / 2, map.height / 2);
@@ -181,6 +183,8 @@ impl SimWorld {
             units: UnitStore::with_capacity(16_384),
             projectiles: Vec::with_capacity(8_192),
             vfx_events: Vec::with_capacity(8_192),
+            battle_alerts: Vec::with_capacity(64),
+            last_attack_alert_tick: [0; MAX_FACTIONS],
             unit_grid: SpatialHashGrid::new(ww, wh, 64.0),
             proj_grid: SpatialHashGrid::new(ww, wh, 64.0),
             flow_fields: FlowFieldCache::new(32),
@@ -194,7 +198,7 @@ impl SimWorld {
             faction_stats: std::array::from_fn(|_| FactionMatchStats::default()),
             match_outcome: MatchOutcome::Ongoing,
             init_config: ReplayInitConfig {
-                map_cfg: cfg,
+                map_cfg: cfg.clone(),
                 ..Default::default()
             },
             replay_log: Vec::with_capacity(1024),
@@ -303,8 +307,35 @@ impl SimWorld {
             if let Some(id) = registry.find_id(name) {
                 let def = registry.get(id);
                 let desired = origin + offset * dir;
-                let pos = this.map.find_nearest_passable(desired, def.domain);
-                let heading = if dir > 0.0 { 0.78 } else { -2.35 };
+                let pos = if def.requires_resource_node {
+                    // Snap starter extractors directly onto the nearest unoccupied strategic mineral vein!
+                    let mut best_vein: Option<(Vec2, f32)> = None;
+                    for &vn in &this.map.resource_nodes {
+                        let occupied = (0..this.units.len()).any(|bi| {
+                            this.units.alive[bi]
+                                && registry.get(this.units.def_id[bi]).is_building
+                                && this.units.pos[bi].distance_squared(vn) < 40.0 * 40.0
+                        });
+                        if !occupied {
+                            let d2 = vn.distance_squared(origin);
+                            if best_vein.map_or(true, |(_, bd)| d2 < bd) {
+                                best_vein = Some((vn, d2));
+                            }
+                        }
+                    }
+                    best_vein
+                        .map(|(p, _)| p)
+                        .unwrap_or_else(|| this.map.find_nearest_passable(desired, def.domain))
+                } else {
+                    this.map.find_nearest_passable(desired, def.domain)
+                };
+                let heading = if def.is_building {
+                    0.0
+                } else if dir > 0.0 {
+                    0.78
+                } else {
+                    -2.35
+                };
                 this.units.spawn(id, registry, faction, pos, heading);
             }
         };
@@ -498,6 +529,7 @@ impl SimWorld {
         let t0 = std::time::Instant::now();
         self.tick += 1;
         self.vfx_events.clear();
+        self.battle_alerts.clear();
 
         // 0. Update Fog of War every 3rd tick (or tick 1) for <0.1ms amortized overhead
         if self.tick == 1 || self.tick % 3 == 0 {

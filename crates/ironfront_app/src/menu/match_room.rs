@@ -18,8 +18,15 @@ pub fn draw_match_room(
         let preview_map = GameMap::generate_with_config(MapGenConfig {
             width: 80,
             height: 80,
-            ..menu.map_cfg
+            ..menu.map_cfg.clone()
         });
+        let pww = preview_map.world_width().max(1.0);
+        let pwh = preview_map.world_height().max(1.0);
+        menu.preview_resource_nodes = preview_map
+            .resource_nodes
+            .iter()
+            .map(|p| [p.x / pww, p.y / pwh])
+            .collect();
         let mut pixels = Vec::with_capacity(preview_map.width * preview_map.height);
         for &t in &preview_map.tiles {
             let c = match t {
@@ -112,8 +119,49 @@ pub fn draw_match_room(
                         );
                         ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.5_f32, Color32::from_rgb(76, 110, 140)));
 
-                        // If editing a custom spawn point, clicking the map places that faction's spawn!
-                        if let Some(edit_slot) = menu.editing_spawn_slot {
+                        // Click-to-place custom spawns OR click/right-click to author custom strategic resource veins!
+                        if menu.editing_resource_nodes {
+                            if resp.clicked() {
+                                if let Some(p) = resp.interact_pointer_pos() {
+                                    let u = ((p.x - rect.left()) / rect.width()).clamp(0.05, 0.95);
+                                    let v = ((p.y - rect.top()) / rect.height()).clamp(0.05, 0.95);
+                                    if !menu.map_cfg.use_custom_resource_nodes {
+                                        menu.map_cfg.custom_resource_nodes =
+                                            menu.preview_resource_nodes.clone();
+                                        menu.map_cfg.use_custom_resource_nodes = true;
+                                    }
+                                    menu.map_cfg.custom_resource_nodes.push([u, v]);
+                                    menu.preview_dirty = true;
+                                }
+                            } else if resp.secondary_clicked() {
+                                if let Some(p) = resp.interact_pointer_pos() {
+                                    let u = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                                    let v = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+                                    if !menu.map_cfg.use_custom_resource_nodes {
+                                        menu.map_cfg.custom_resource_nodes =
+                                            menu.preview_resource_nodes.clone();
+                                        menu.map_cfg.use_custom_resource_nodes = true;
+                                    }
+                                    if let Some((ri, _)) = menu
+                                        .map_cfg
+                                        .custom_resource_nodes
+                                        .iter()
+                                        .enumerate()
+                                        .min_by(|(_, a), (_, b)| {
+                                            let da = (a[0] - u).hypot(a[1] - v);
+                                            let db = (b[0] - u).hypot(b[1] - v);
+                                            da.total_cmp(&db)
+                                        })
+                                    {
+                                        let a = menu.map_cfg.custom_resource_nodes[ri];
+                                        if (a[0] - u).hypot(a[1] - v) < 0.08 {
+                                            menu.map_cfg.custom_resource_nodes.remove(ri);
+                                            menu.preview_dirty = true;
+                                        }
+                                    }
+                                }
+                            }
+                        } else if let Some(edit_slot) = menu.editing_spawn_slot {
                             if resp.clicked() {
                                 if let Some(p) = resp.interact_pointer_pos() {
                                     let u = ((p.x - rect.left()) / rect.width()).clamp(0.08, 0.92);
@@ -132,6 +180,13 @@ pub fn draw_match_room(
                                     ));
                                 }
                             }
+                        }
+
+                        // Draw strategic resource vein markers (crisp emerald mineral dots!)
+                        for &[vu, vv] in &menu.preview_resource_nodes {
+                            let vp = Pos2::new(rect.left() + vu * rect.width(), rect.top() + vv * rect.height());
+                            ui.painter().circle_filled(vp, 3.0, Color32::from_rgb(72, 238, 128));
+                            ui.painter().circle_stroke(vp, 3.0, Stroke::new(0.8_f32, Color32::from_rgb(16, 48, 24)));
                         }
 
                         // Draw active spawn pins (1..10) at exact official or custom spawn coordinates!
@@ -165,12 +220,13 @@ pub fn draw_match_room(
                         }
                     }
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let edit_lbl = match menu.editing_spawn_slot {
-                            Some(s) => format!("📍 点击地图放置 P{} (完成)", s + 1),
+                            Some(s) => format!("📍 放置 P{} (完成)", s + 1),
                             None => "📍 自定义出生点".to_string(),
                         };
                         if ui.small_button(edit_lbl).clicked() {
+                            menu.editing_resource_nodes = false;
                             menu.editing_spawn_slot = if menu.editing_spawn_slot.is_some() {
                                 None
                             } else {
@@ -178,14 +234,35 @@ pub fn draw_match_room(
                             };
                         }
                         if let Some(s) = menu.editing_spawn_slot {
-                            if ui.small_button("下一个点").clicked() {
+                            if ui.small_button("下一个").clicked() {
                                 let cnt = menu.slots.iter().filter(|x| x.active).count().max(2);
                                 menu.editing_spawn_slot = Some((s + 1) % cnt);
                             }
                         }
-                        if menu.map_cfg.use_custom_spawns && ui.small_button("↺ 重置").clicked() {
+                        if ui
+                            .selectable_label(
+                                menu.editing_resource_nodes,
+                                if menu.editing_resource_nodes {
+                                    "💎 矿脉编辑中(左增/右删)"
+                                } else {
+                                    "💎 自定义矿脉"
+                                },
+                            )
+                            .clicked()
+                        {
+                            menu.editing_resource_nodes = !menu.editing_resource_nodes;
+                            if menu.editing_resource_nodes {
+                                menu.editing_spawn_slot = None;
+                            }
+                        }
+                        if (menu.map_cfg.use_custom_spawns || menu.map_cfg.use_custom_resource_nodes)
+                            && ui.small_button("↺ 重置").clicked()
+                        {
                             menu.map_cfg.use_custom_spawns = false;
+                            menu.map_cfg.use_custom_resource_nodes = false;
+                            menu.map_cfg.custom_resource_nodes.clear();
                             menu.editing_spawn_slot = None;
+                            menu.editing_resource_nodes = false;
                             menu.preview_dirty = true;
                         }
                     });
@@ -217,7 +294,7 @@ pub fn draw_match_room(
                         }
                         if active_slots.len() >= 2 {
                             actions.push(MenuAction::StartSkirmish {
-                                map_cfg: menu.map_cfg,
+                                map_cfg: menu.map_cfg.clone(),
                                 starting_credits: menu.skirmish_credits,
                                 economy_multiplier: menu.economy_multiplier,
                                 shared_ally_vision: menu.shared_ally_vision,
