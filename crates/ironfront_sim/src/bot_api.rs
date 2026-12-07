@@ -1,6 +1,9 @@
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use glam::Vec2;
 use ironfront_core::{FactionId, MovementDomain, SimCommand, UnitDefId, UnitId, MAX_FACTIONS};
@@ -8,6 +11,7 @@ use ironfront_data::DataRegistry;
 use serde::{Deserialize, Serialize};
 
 use crate::map::TILE_SIZE;
+use crate::report::BotDiagnosticsSnapshot;
 use crate::{OrderKind, SimWorld};
 
 pub const BOT_PROTOCOL_VERSION: u32 = 1;
@@ -244,6 +248,10 @@ pub trait BotController: Send {
         registry: &DataRegistry,
         out_cmds: &mut Vec<SimCommand>,
     );
+    /// Optional runtime diagnostics (latency, skipped ticks, rejected commands, stderr tail) for post-match reports.
+    fn diagnostics(&self) -> Option<BotDiagnosticsSnapshot> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -495,6 +503,8 @@ pub struct BuiltinTacticalBot {
     last_wave_tick: u64,
     last_build_tick: u64,
     known_veins: Vec<Vec2>,
+    decisions_sent: u64,
+    commands_accepted: u64,
 }
 
 impl BuiltinTacticalBot {
@@ -511,6 +521,8 @@ impl BuiltinTacticalBot {
             last_wave_tick: 0,
             last_build_tick: 0,
             known_veins: Vec::new(),
+            decisions_sent: 0,
+            commands_accepted: 0,
         }
     }
 }
@@ -520,12 +532,24 @@ impl BotController for BuiltinTacticalBot {
         self.name
     }
 
+    fn diagnostics(&self) -> Option<BotDiagnosticsSnapshot> {
+        Some(BotDiagnosticsSnapshot {
+            bot_name: self.name.to_string(),
+            decisions_sent: self.decisions_sent,
+            responses_received: self.decisions_sent,
+            commands_accepted: self.commands_accepted,
+            ..Default::default()
+        })
+    }
+
     fn decide(
         &mut self,
         obs: &BotObservation,
         registry: &DataRegistry,
         out_cmds: &mut Vec<SimCommand>,
     ) {
+        self.decisions_sent += 1;
+        let pre_len = out_cmds.len();
         if let Some(ref mi) = obs.map_info {
             if !mi.resource_nodes.is_empty() {
                 self.known_veins = mi.resource_nodes.clone();
@@ -684,6 +708,7 @@ impl BotController for BuiltinTacticalBot {
                 });
             }
         }
+        self.commands_accepted += (out_cmds.len().saturating_sub(pre_len)) as u64;
     }
 }
 
@@ -693,12 +718,26 @@ impl BotController for BuiltinTacticalBot {
 // NEVER freezes the main 60 FPS game loop!
 // ============================================================================
 
+#[derive(Default)]
+struct ExternalBotTelemetry {
+    decisions_sent: u64,
+    responses_received: u64,
+    skipped_busy_ticks: u64,
+    parse_errors: u64,
+    commands_accepted: u64,
+    commands_rejected: u64,
+    latencies_ms: Vec<f64>,
+    stderr_tail: VecDeque<String>,
+    error_samples: VecDeque<String>,
+}
+
 pub struct ExternalProcessBot {
     label: String,
     req_tx: Option<std::sync::mpsc::SyncSender<String>>,
     resp_rx: std::sync::mpsc::Receiver<Vec<SimCommand>>,
-    in_flight: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    child_handle: std::sync::Arc<std::sync::Mutex<Option<Child>>>,
+    in_flight: Arc<std::sync::atomic::AtomicBool>,
+    child_handle: Arc<Mutex<Option<Child>>>,
+    telemetry: Arc<Mutex<ExternalBotTelemetry>>,
     tick_stride: u64,
     last_sent: u64,
 }
@@ -717,7 +756,7 @@ impl ExternalProcessBot {
         cmd.args(&parts[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
         if let Some(dir) = working_dir {
             cmd.current_dir(dir);
         }
@@ -728,18 +767,48 @@ impl ExternalProcessBot {
         let mut stdin: ChildStdin = child.stdin.take().ok_or("Missing child stdin")?;
         let mut stdout: BufReader<ChildStdout> =
             BufReader::new(child.stdout.take().ok_or("Missing child stdout")?);
-        let child_handle = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
-        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stderr_pipe = child.stderr.take();
+        let child_handle = Arc::new(Mutex::new(Some(child)));
+        let in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let in_flight_bg = in_flight.clone();
+        let telemetry = Arc::new(Mutex::new(ExternalBotTelemetry::default()));
+        let telemetry_bg = telemetry.clone();
 
         let (req_tx, req_rx) = std::sync::mpsc::sync_channel::<String>(1);
         let (resp_tx, resp_rx) = std::sync::mpsc::channel::<Vec<SimCommand>>();
         let label = command_line.to_string();
         let thread_label = label.clone();
 
+        // Capture bot stderr into a bounded 80-line ring buffer (for post-match bot_diag_pN.json!)
+        if let Some(stderr) = stderr_pipe {
+            let tel_err = telemetry.clone();
+            let err_label = label.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                while let Ok(n) = reader.read_line(&mut line) {
+                    if n == 0 {
+                        break;
+                    }
+                    let trimmed = line.trim_end().to_string();
+                    if !trimmed.is_empty() {
+                        log::debug!("[Bot stderr {err_label}] {trimmed}");
+                        if let Ok(mut t) = tel_err.lock() {
+                            if t.stderr_tail.len() >= 80 {
+                                t.stderr_tail.pop_front();
+                            }
+                            t.stderr_tail.push_back(trimmed);
+                        }
+                    }
+                    line.clear();
+                }
+            });
+        }
+
         std::thread::spawn(move || {
             let mut line_buf = String::new();
             while let Ok(obs_json) = req_rx.recv() {
+                let t0 = Instant::now();
                 if writeln!(stdin, "{obs_json}").is_err() || stdin.flush().is_err() {
                     in_flight_bg.store(false, std::sync::atomic::Ordering::Release);
                     break;
@@ -751,8 +820,27 @@ impl ExternalProcessBot {
                         break;
                     }
                     Ok(_) => {
-                        if let Ok(cmds) = serde_json::from_str::<Vec<SimCommand>>(line_buf.trim()) {
-                            let _ = resp_tx.send(cmds);
+                        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                        match serde_json::from_str::<Vec<SimCommand>>(line_buf.trim()) {
+                            Ok(cmds) => {
+                                if let Ok(mut t) = telemetry_bg.lock() {
+                                    t.responses_received += 1;
+                                    if t.latencies_ms.len() < 8192 {
+                                        t.latencies_ms.push(elapsed_ms);
+                                    }
+                                }
+                                let _ = resp_tx.send(cmds);
+                            }
+                            Err(e) => {
+                                if let Ok(mut t) = telemetry_bg.lock() {
+                                    t.parse_errors += 1;
+                                    if t.error_samples.len() >= 10 {
+                                        t.error_samples.pop_front();
+                                    }
+                                    let preview: String = line_buf.trim().chars().take(160).collect();
+                                    t.error_samples.push_back(format!("{e} | raw='{preview}'"));
+                                }
+                            }
                         }
                     }
                 }
@@ -772,6 +860,7 @@ impl ExternalProcessBot {
             resp_rx,
             in_flight,
             child_handle,
+            telemetry,
             tick_stride: 15,
             last_sent: 0,
         })
@@ -794,6 +883,37 @@ impl BotController for ExternalProcessBot {
         &self.label
     }
 
+    fn diagnostics(&self) -> Option<BotDiagnosticsSnapshot> {
+        let t = self.telemetry.lock().ok()?;
+        let (avg_ms, p95_ms, max_ms) = if t.latencies_ms.is_empty() {
+            (0.0, 0.0, 0.0)
+        } else {
+            let sum: f64 = t.latencies_ms.iter().sum();
+            let avg = sum / t.latencies_ms.len() as f64;
+            let mut sorted = t.latencies_ms.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let p95_idx = ((sorted.len() as f64 * 0.95).ceil() as usize)
+                .saturating_sub(1)
+                .min(sorted.len() - 1);
+            let max = *sorted.last().unwrap_or(&0.0);
+            (avg, sorted[p95_idx], max)
+        };
+        Some(BotDiagnosticsSnapshot {
+            bot_name: self.label.clone(),
+            decisions_sent: t.decisions_sent,
+            responses_received: t.responses_received,
+            skipped_busy_ticks: t.skipped_busy_ticks,
+            parse_errors: t.parse_errors,
+            commands_accepted: t.commands_accepted,
+            commands_rejected: t.commands_rejected,
+            avg_latency_ms: (avg_ms * 100.0).round() / 100.0,
+            p95_latency_ms: (p95_ms * 100.0).round() / 100.0,
+            max_latency_ms: (max_ms * 100.0).round() / 100.0,
+            stderr_tail: t.stderr_tail.iter().cloned().collect(),
+            error_samples: t.error_samples.iter().cloned().collect(),
+        })
+    }
+
     fn decide(
         &mut self,
         obs: &BotObservation,
@@ -802,6 +922,8 @@ impl BotController for ExternalProcessBot {
     ) {
         // 1. Non-blocking drain of any completed command batches from the worker thread
         //    with strict anti-cheat sanitization (blocks debug commands & faction spoofing!).
+        let mut accepted = 0u64;
+        let mut rejected = 0u64;
         while let Ok(cmds) = self.resp_rx.try_recv() {
             for cmd in cmds {
                 let allowed = match &cmd {
@@ -820,8 +942,17 @@ impl BotController for ExternalProcessBot {
                     | SimCommand::SetRallyPoint { faction, .. } => *faction == obs.faction,
                 };
                 if allowed {
+                    accepted += 1;
                     out_cmds.push(cmd);
+                } else {
+                    rejected += 1;
                 }
+            }
+        }
+        if accepted > 0 || rejected > 0 {
+            if let Ok(mut t) = self.telemetry.lock() {
+                t.commands_accepted += accepted;
+                t.commands_rejected += rejected;
             }
         }
 
@@ -831,6 +962,9 @@ impl BotController for ExternalProcessBot {
         }
         if self.in_flight.load(std::sync::atomic::Ordering::Acquire) {
             // Bot is still thinking — skip without blocking main loop!
+            if let Ok(mut t) = self.telemetry.lock() {
+                t.skipped_busy_ticks += 1;
+            }
             return;
         }
         self.last_sent = obs.tick;
@@ -842,6 +976,8 @@ impl BotController for ExternalProcessBot {
                 if tx.try_send(json_line).is_err() {
                     self.in_flight
                         .store(false, std::sync::atomic::Ordering::Release);
+                } else if let Ok(mut t) = self.telemetry.lock() {
+                    t.decisions_sent += 1;
                 }
             }
         }

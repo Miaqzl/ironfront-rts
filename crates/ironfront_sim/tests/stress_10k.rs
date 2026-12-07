@@ -420,3 +420,82 @@ fn verify_v1_full_mod_sandbox_and_rhai_scripting() {
         "Airstrike script must damage or destroy enemy units in blast zone"
     );
 }
+
+#[test]
+fn verify_match_report_pack_export_and_telemetry() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("Load data registry");
+
+    let mut world = SimWorld::new(100, 100, 777);
+    world.setup_match_with_preset(
+        &registry,
+        &[(FactionId::PLAYER, 0), (FactionId::ENEMY, 1)],
+        ironfront_core::StartingForcePreset::SkirmishForce,
+        None,
+    );
+    world.set_bot(
+        FactionId::PLAYER,
+        Some(Box::new(ironfront_sim::BuiltinTacticalBot::new(
+            ironfront_sim::BotProfile::AggressiveRush,
+        ))),
+    );
+    world.set_bot(
+        FactionId::ENEMY,
+        Some(Box::new(ironfront_sim::BuiltinTacticalBot::new(
+            ironfront_sim::BotProfile::BalancedCommander,
+        ))),
+    );
+
+    for _ in 0..650 {
+        world.step(&registry, 1.0 / 30.0);
+    }
+
+    let tmp_dir = std::env::temp_dir().join("ironfront_test_report_pack");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let pack = ironfront_sim::export_match_report_pack(
+        &tmp_dir,
+        &world,
+        &registry,
+        "bot_vs_bot_telemetry_test",
+    )
+    .expect("export_match_report_pack should succeed");
+
+    // 1. Verify all expected files exist
+    assert!(pack.replay_path.is_file(), "replay.ifrep.json missing");
+    assert!(pack.summary_json_path.is_file(), "summary.json missing");
+    assert!(pack.summary_md_path.is_file(), "summary.md missing");
+    assert!(pack.html_report_path.is_file(), "report.html missing");
+    assert_eq!(
+        pack.bot_diag_paths.len(),
+        2,
+        "Expected private bot_diag_pN.json for both active bots"
+    );
+
+    // 2. Verify summary.json parses back cleanly with timeline + bot diagnostics + unit stats
+    let raw_json = std::fs::read_to_string(&pack.summary_json_path).expect("read summary.json");
+    let parsed: ironfront_sim::MatchReport =
+        serde_json::from_str(&raw_json).expect("parse summary.json");
+    assert_eq!(parsed.factions.len(), 2);
+    assert!(
+        parsed.timeline.len() >= 3,
+        "Expected >=3 timeline snapshots over 650 ticks, got {}",
+        parsed.timeline.len()
+    );
+    assert!(
+        parsed.factions[0].bot_diagnostics.is_some()
+            && parsed.factions[1].bot_diagnostics.is_some(),
+        "Expected bot_diagnostics for both bots"
+    );
+
+    // 3. Verify Markdown & HTML visual report content
+    let md = std::fs::read_to_string(&pack.summary_md_path).expect("read summary.md");
+    assert!(md.contains("宏观战绩总览") && md.contains("Bot 运行诊断"));
+    let html = std::fs::read_to_string(&pack.html_report_path).expect("read report.html");
+    assert!(html.contains("<svg") && html.contains("存活兵力总价值"));
+
+    // 4. Verify replay.ifrep.json loads back via Replay loader
+    let rep = ironfront_sim::load_replay_file(&pack.replay_path).expect("load exported replay");
+    assert_eq!(rep.total_ticks, 650);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

@@ -16,6 +16,24 @@ impl SimWorld {
             }
         }
         for cmd in commands {
+            let cmd_faction = match cmd {
+                SimCommand::Move { faction, .. }
+                | SimCommand::Patrol { faction, .. }
+                | SimCommand::HoldPosition { faction, .. }
+                | SimCommand::AttackTarget { faction, .. }
+                | SimCommand::Stop { faction, .. }
+                | SimCommand::BuildStructure { faction, .. }
+                | SimCommand::QueueProduction { faction, .. }
+                | SimCommand::CancelProduction { faction, .. }
+                | SimCommand::SellBuilding { faction, .. }
+                | SimCommand::CastAbility { faction, .. }
+                | SimCommand::ModUiAction { faction, .. }
+                | SimCommand::SetRallyPoint { faction, .. } => Some(*faction),
+                SimCommand::SpawnStressArmy { .. } => None,
+            };
+            if let Some(cf) = cmd_faction {
+                self.telemetry.record_command(cf);
+            }
             match cmd {
                 SimCommand::Move {
                     faction,
@@ -204,6 +222,16 @@ impl SimWorld {
                         if fidx < self.faction_stats.len() {
                             self.faction_stats[fidx].buildings_built += 1;
                         }
+                        self.telemetry.record_produced(
+                            self.tick,
+                            *faction,
+                            *def_id,
+                            &def.id,
+                            &def.display_name,
+                            def.cost,
+                            true,
+                            [valid_pos.x, valid_pos.y],
+                        );
                         self.units
                             .spawn_with_completion(*def_id, registry, *faction, valid_pos, 0.0, 0.05);
                         for &buid in builders {

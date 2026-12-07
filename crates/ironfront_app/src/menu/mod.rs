@@ -112,6 +112,8 @@ pub enum MenuAction {
     LoadGame(PathBuf),
     DeleteSave(PathBuf),
     SaveReplay(String),
+    ExportReportPack,
+    OpenPath(PathBuf),
     WatchReplay(PathBuf),
     DeleteReplay(PathBuf),
     ExitReplay,
@@ -159,6 +161,9 @@ pub struct MenuState {
     pub save_name_input: String,
     pub saved_games: Vec<SavedEntryMeta>,
     pub saved_replays: Vec<SavedEntryMeta>,
+    pub last_report_dir: Option<PathBuf>,
+    pub last_report_html: Option<PathBuf>,
+    pub auto_report_exported: bool,
     pub status_toast: Option<String>,
 }
 
@@ -211,6 +216,9 @@ impl Default for MenuState {
             save_name_input: String::new(),
             saved_games: list_saves(std::path::Path::new("saves")),
             saved_replays: list_replays(std::path::Path::new("replays")),
+            last_report_dir: None,
+            last_report_html: None,
+            auto_report_exported: false,
             status_toast: None,
         };
         s.apply_team_preset(1, 1, false);

@@ -11,6 +11,7 @@ use crate::bot_api::{BotController, BotProfile};
 use crate::flowfield::FlowFieldCache;
 use crate::fog::FogGrid;
 use crate::map::GameMap;
+use crate::report::MatchTelemetry;
 use crate::spatial::SpatialHashGrid;
 
 use super::{
@@ -73,6 +74,8 @@ pub struct SaveGame {
     pub economy_multiplier: f32,
     pub human_faction: Option<FactionId>,
     pub faction_stats: [FactionMatchStats; MAX_FACTIONS],
+    #[serde(default)]
+    pub telemetry: MatchTelemetry,
     pub match_outcome: MatchOutcome,
     pub rng: FastRng,
     pub replay_log: Vec<(u64, SimCommand)>,
@@ -179,6 +182,7 @@ impl SimWorld {
             economy_multiplier: self.economy_multiplier,
             human_faction: self.human_faction,
             faction_stats: self.faction_stats.clone(),
+            telemetry: self.telemetry.clone(),
             match_outcome: self.match_outcome,
             rng: self.rng,
             replay_log: self.replay_log.clone(),
@@ -245,6 +249,7 @@ impl SimWorld {
             economy_multiplier: save.economy_multiplier,
             human_faction: save.human_faction,
             faction_stats: save.faction_stats,
+            telemetry: save.telemetry,
             match_outcome: save.match_outcome,
             init_config: save.init,
             replay_log: save.replay_log,

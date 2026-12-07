@@ -22,6 +22,7 @@ use crate::events::{BattleAlert, VfxEvent};
 use crate::flowfield::FlowFieldCache;
 use crate::fog::FogGrid;
 use crate::map::GameMap;
+use crate::report::MatchTelemetry;
 use crate::script::{
     ModCustomAlert, ModScriptEngine, ModUiRuntime, ScriptEffect, ScriptWorldSnapshot,
 };
@@ -150,6 +151,7 @@ pub struct SimWorld {
     /// Which faction is controlled by the local human player (None = pure Bot spectator match).
     pub human_faction: Option<FactionId>,
     pub faction_stats: [FactionMatchStats; MAX_FACTIONS],
+    pub telemetry: MatchTelemetry,
     pub match_outcome: MatchOutcome,
     /// Match setup header for lossless Save/Load & Deterministic Replays.
     pub init_config: ReplayInitConfig,
@@ -225,6 +227,7 @@ impl SimWorld {
             economy_multiplier: 1.0,
             human_faction: Some(FactionId::PLAYER),
             faction_stats: std::array::from_fn(|_| FactionMatchStats::default()),
+            telemetry: MatchTelemetry::default(),
             match_outcome: MatchOutcome::Ongoing,
             init_config: ReplayInitConfig {
                 map_cfg: cfg.clone(),
@@ -282,6 +285,7 @@ impl SimWorld {
         self.human_faction = human_faction;
         self.match_outcome = MatchOutcome::Ongoing;
         self.faction_stats = std::array::from_fn(|_| FactionMatchStats::default());
+        self.telemetry.reset(registry.len());
         let ww = self.map.world_width();
         let wh = self.map.world_height();
         let center = Vec2::new(ww * 0.5, wh * 0.5);
@@ -853,6 +857,11 @@ impl SimWorld {
             self.update_match_outcome(registry);
         }
 
+        // 9. Sample telemetry timeline on tick 1 & every 300 ticks (10 seconds of match time)
+        if self.tick == 1 || self.tick % 300 == 0 {
+            self.sample_telemetry_snapshot(registry);
+        }
+
         self.metrics.unit_count = self.units.alive_count;
         self.metrics.projectile_count = self.projectiles.len();
         self.metrics.last_tick_ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -889,6 +898,14 @@ impl SimWorld {
             if !can_produce_or_build[f] {
                 if self.faction_stats[f].eliminated_at_tick.is_none() {
                     self.faction_stats[f].eliminated_at_tick = Some(self.tick);
+                    let sp = self.map.spawn_points[f.min(MAX_FACTIONS - 1)];
+                    self.telemetry.push_milestone(
+                        self.tick,
+                        FactionId(f as u8),
+                        "eliminated",
+                        format!("P{} 失去全部生产与建造能力，已被淘汰", f + 1),
+                        [sp.x, sp.y],
+                    );
                 }
             } else {
                 let team = self.faction_teams[f];

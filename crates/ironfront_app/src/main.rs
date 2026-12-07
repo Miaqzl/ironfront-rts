@@ -14,8 +14,9 @@ use ironfront_core::{FactionId, MapGenConfig, SimCommand, UnitDefId, UnitId, MAX
 use ironfront_data::{DataRegistry, FrameRateMode, MousePanMode, UserSettings};
 use ironfront_render::{Camera2D, RenderOverlayState, VfxSystem, WorldRenderer};
 use ironfront_sim::{
-    load_replay_file, load_save_file, save_replay_to_dir, save_game_to_dir, BotController,
-    BotProfile, BuiltinTacticalBot, ExternalProcessBot, ReplayInitConfig, ReplayPlayback, SimWorld,
+    export_match_report_pack, load_replay_file, load_save_file, save_game_to_dir,
+    save_replay_to_dir, BotController, BotProfile, BuiltinTacticalBot, ExternalProcessBot,
+    MatchOutcome, ReplayInitConfig, ReplayPlayback, SimWorld,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -318,6 +319,9 @@ impl IronfrontApp {
         self.menu_state.pause_open = false;
         self.menu_state.match_end_dismissed = false;
         self.menu_state.report_open = false;
+        self.menu_state.last_report_dir = None;
+        self.menu_state.last_report_html = None;
+        self.menu_state.auto_report_exported = false;
         self.menu_state.sub_panel = MenuSubPanel::None;
         self.screen = AppScreen::InGame;
         self.fog_perspective = if !p0_is_human || !fog_enabled {
@@ -692,6 +696,15 @@ impl IronfrontApp {
                 dt * self.sim_speed,
             );
             self.vfx.update(dt * self.sim_speed);
+
+            // Auto-export complete Bot Developer Match Report Pack the moment a live match finishes!
+            if self.replay_playback.is_none()
+                && self.world.match_outcome != MatchOutcome::Ongoing
+                && !self.menu_state.auto_report_exported
+            {
+                self.menu_state.auto_report_exported = true;
+                self.export_current_match_report_pack(true);
+            }
         }
 
         self.selected.retain(|&uid| self.world.units.resolve(uid).is_some());
@@ -994,6 +1007,9 @@ impl IronfrontApp {
                         self.menu_state.sub_panel = MenuSubPanel::None;
                         self.menu_state.match_end_dismissed = false;
                         self.menu_state.report_open = false;
+                        self.menu_state.last_report_dir = None;
+                        self.menu_state.last_report_html = None;
+                        self.menu_state.auto_report_exported = false;
                         self.screen = AppScreen::InGame;
                         self.fog_perspective = human_fac;
                         self.camera.pos = if human_fac.is_some() {
@@ -1029,6 +1045,14 @@ impl IronfrontApp {
                         }
                     }
                     self.audio.play_ui(SfxKind::OrderAck);
+                }
+                MenuAction::ExportReportPack => {
+                    self.export_current_match_report_pack(false);
+                    self.audio.play_ui(SfxKind::OrderAck);
+                }
+                MenuAction::OpenPath(path) => {
+                    open_path_in_os(&path);
+                    self.audio.play_ui(SfxKind::UiClick);
                 }
                 MenuAction::WatchReplay(path) => match load_replay_file(&path) {
                     Ok(rep) => {
@@ -1373,6 +1397,41 @@ impl IronfrontApp {
         self.audio.play_ui(SfxKind::OrderAck);
     }
 
+    fn export_current_match_report_pack(&mut self, auto_triggered: bool) {
+        let map_tag = format!("{:?}", self.world.init_config.map_cfg.preset);
+        let match_name = if auto_triggered {
+            format!("match_{map_tag}")
+        } else {
+            format!("snapshot_{map_tag}")
+        };
+        match export_match_report_pack(
+            Path::new("match_reports"),
+            &self.world,
+            &self.registry,
+            &match_name,
+        ) {
+            Ok(pack) => {
+                // Also mirror the replay into `replays/` on match completion so Replay Theater sees it immediately!
+                if auto_triggered {
+                    let rep = self.world.to_replay_file(&match_name);
+                    let _ = save_replay_to_dir(Path::new("replays"), &rep);
+                    self.menu_state.refresh_saves_and_replays();
+                }
+                log::info!("Exported Match Report Pack to {}", pack.dir.display());
+                self.menu_state.status_toast = Some(format!(
+                    "✅ 对局战报包已导出: {}",
+                    pack.dir.display()
+                ));
+                self.menu_state.last_report_dir = Some(pack.dir);
+                self.menu_state.last_report_html = Some(pack.html_report_path);
+            }
+            Err(e) => {
+                log::error!("Failed exporting Match Report Pack: {e}");
+                self.menu_state.status_toast = Some(format!("❌ 战报包导出失败: {e}"));
+            }
+        }
+    }
+
     fn is_action_key_down(&self, name: &str) -> bool {
         self.keys_down.iter().any(|k| format!("{k:?}") == name)
     }
@@ -1714,6 +1773,31 @@ fn resolve_assets_dir() -> PathBuf {
         return manifest_up;
     }
     local
+}
+
+fn open_path_in_os(path: &Path) {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "windows")]
+    {
+        // Strip Windows verbatim `\\?\` prefix so Explorer & browsers accept the path cleanly.
+        let s = abs.to_string_lossy();
+        let clean = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        if abs.is_dir() {
+            let _ = std::process::Command::new("explorer").arg(clean).spawn();
+        } else {
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", clean])
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(&abs).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&abs).spawn();
+    }
 }
 
 fn make_bot(

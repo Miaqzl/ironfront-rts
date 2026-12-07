@@ -325,6 +325,17 @@ impl SimWorld {
             if fidx < MAX_FACTIONS {
                 self.faction_stats[fidx].units_produced += 1;
             }
+            let pdef = registry.get(def_id);
+            self.telemetry.record_produced(
+                self.tick,
+                faction,
+                def_id,
+                &pdef.id,
+                &pdef.display_name,
+                pdef.cost,
+                pdef.is_building,
+                [spawn_pos.x, spawn_pos.y],
+            );
             self.battle_alerts.push(BattleAlert {
                 faction,
                 kind: BattleAlertKind::UnitProduced,

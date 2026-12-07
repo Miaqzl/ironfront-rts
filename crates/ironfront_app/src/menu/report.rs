@@ -105,6 +105,9 @@ pub fn draw_match_over_report(
                             );
                             let label = if world.human_faction == Some(FactionId(f as u8)) {
                                 format!("■ P{} (玩家)", f + 1)
+                            } else if let Some(b) = world.bots[f].as_ref() {
+                                let short: String = b.name().chars().take(18).collect();
+                                format!("■ P{} ({short})", f + 1)
                             } else {
                                 format!("■ P{} (AI)", f + 1)
                             };
@@ -131,8 +134,56 @@ pub fn draw_match_over_report(
                     });
             });
 
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             ui.separator();
+            ui.add_space(6.0);
+
+            // Bot Developer Match Report Pack bar (HTML charts + Markdown/JSON summary + Replay + Bot Diagnostics)
+            egui::Frame::none()
+                .fill(Color32::from_rgb(24, 30, 23))
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(66, 82, 62)))
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(dir) = &menu.last_report_dir {
+                            ui.colored_label(
+                                Color32::from_rgb(104, 240, 128),
+                                format!("📦 对局数据包已就绪: {}", dir.display()),
+                            );
+                        } else {
+                            ui.colored_label(
+                                Color32::from_rgb(185, 200, 178),
+                                "📦 导出 Bot 开发者战报包 (含 HTML 曲线 / summary.md / summary.json / 录像 / Bot 诊断):",
+                            );
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .button(RichText::new("📦 导出/刷新战报包").size(13.0))
+                            .clicked()
+                        {
+                            actions.push(MenuAction::ExportReportPack);
+                        }
+                        if let Some(html_p) = &menu.last_report_html {
+                            if ui
+                                .button(RichText::new("🌐 浏览器打开可视化战报").size(13.0))
+                                .clicked()
+                            {
+                                actions.push(MenuAction::OpenPath(html_p.clone()));
+                            }
+                        }
+                        if let Some(dir_p) = &menu.last_report_dir {
+                            if ui
+                                .button(RichText::new("📂 打开战报包文件夹 (发给开发者)").size(13.0))
+                                .clicked()
+                            {
+                                actions.push(MenuAction::OpenPath(dir_p.clone()));
+                            }
+                        }
+                    });
+                });
+
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if world.match_outcome == MatchOutcome::Ongoing {

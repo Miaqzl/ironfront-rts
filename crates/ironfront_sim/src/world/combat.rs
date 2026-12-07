@@ -1139,8 +1139,14 @@ impl SimWorld {
         }
 
         let sf = src_faction.0 as usize;
+        let attacker_def = self
+            .units
+            .resolve(attacker_id)
+            .map(|kidx| self.units.def_id[kidx]);
         if sf < MAX_FACTIONS {
             self.faction_stats[sf].damage_dealt += total_dealt as f64;
+            self.telemetry
+                .record_damage(src_faction, attacker_def, total_dealt as f64);
         }
 
         // Throttled battlefield UnderAttack alert (once every ~6 seconds per faction!)
@@ -1165,8 +1171,22 @@ impl SimWorld {
             let was_building = def.is_building;
             let lost_def_id = self.units.def_id[target_idx];
             let lost_def_name = def.id.clone();
+            let lost_display_name = def.display_name.clone();
+            let lost_cost = def.cost;
             self.units.despawn(target_idx);
             self.metrics.units_destroyed_total += 1;
+
+            self.telemetry.record_kill(
+                self.tick,
+                src_faction,
+                attacker_def,
+                target_faction,
+                lost_def_id,
+                &lost_display_name,
+                was_building,
+                lost_cost,
+                [target_pos.x, target_pos.y],
+            );
 
             let tf = target_faction.0 as usize;
             if tf < MAX_FACTIONS {
