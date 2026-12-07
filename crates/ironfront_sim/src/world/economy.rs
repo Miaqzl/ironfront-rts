@@ -1,6 +1,7 @@
 use glam::Vec2;
-use ironfront_core::{FactionId, UnitDefId, MAX_FACTIONS};
-use ironfront_data::DataRegistry;
+use ironfront_core::{FactionId, UnitDefId, MAX_FACTIONS, MAX_RESOURCES};
+use ironfront_data::{DataRegistry, ResourceKind};
+use rhai::Dynamic;
 
 use crate::events::{BattleAlert, BattleAlertKind, NamedEffectSlot, VfxEvent};
 
@@ -9,9 +10,24 @@ use super::{OrderKind, ShieldAura, SimWorld};
 impl SimWorld {
     pub(super) fn update_economy_engineers_and_shields(&mut self, registry: &DataRegistry, dt: f32) {
         self.faction_income = [0.0; MAX_FACTIONS];
+        self.faction_resource_rates = [[0.0; MAX_RESOURCES]; MAX_FACTIONS];
+        self.faction_resource_caps = [[0.0; MAX_RESOURCES]; MAX_FACTIONS];
+        // Initialize base capacity/balance from resources.toml (e.g. HQ base power / supply cap)
+        for (slot, rdef) in registry.resources.iter().enumerate().take(MAX_RESOURCES) {
+            if rdef.base_capacity != 0.0 {
+                for f in 0..MAX_FACTIONS {
+                    self.faction_resource_caps[f][slot] = rdef.base_capacity;
+                    if rdef.kind == ResourceKind::Balance {
+                        self.faction_resource_rates[f][slot] = rdef.base_capacity;
+                    }
+                }
+            }
+        }
         self.shield_auras_scratch.clear();
         let mut spawned_from_factories: Vec<(UnitDefId, FactionId, Vec2, Vec2)> = Vec::new();
+        let mut completed_buildings: Vec<(String, FactionId, Vec2)> = Vec::new();
         let mut nano_work: Vec<(usize, usize, f32, bool)> = Vec::new();
+        let vet_regen = registry.rules.veterancy.regen_per_rank;
 
         for idx in 0..self.units.len() {
             if !self.units.alive[idx] {
@@ -25,15 +41,85 @@ impl SimWorld {
                 let inc = def.income_per_sec * self.economy_multiplier.max(0.1);
                 self.faction_income[fidx] += inc;
                 self.faction_credits[fidx] += inc * dt;
+                self.faction_resources[fidx][0] = self.faction_credits[fidx];
+                self.faction_resource_rates[fidx][0] += inc;
                 self.faction_stats[fidx].credits_earned += (inc * dt) as f64;
             }
+            // Custom multi-resource production, upkeep & cap accounting (zero cost if mod adds none!)
+            if fidx < MAX_FACTIONS {
+                if completed && !def.resource_production.is_empty() {
+                    for (rid, &amt) in &def.resource_production {
+                        if let Some(slot) = registry.resource_index(rid) {
+                            match registry.resources[slot].kind {
+                                ResourceKind::Stockpile => {
+                                    let inc = amt * self.economy_multiplier.max(0.1);
+                                    self.faction_resource_rates[fidx][slot] += inc;
+                                    self.add_resource(self.units.faction[idx], slot, inc * dt);
+                                }
+                                ResourceKind::Balance => {
+                                    self.faction_resource_caps[fidx][slot] += amt;
+                                    self.faction_resource_rates[fidx][slot] += amt;
+                                }
+                                ResourceKind::Cap => {
+                                    self.faction_resource_caps[fidx][slot] += amt;
+                                }
+                            }
+                        }
+                    }
+                }
+                if completed && !def.resource_upkeep.is_empty() {
+                    for (rid, &amt) in &def.resource_upkeep {
+                        if let Some(slot) = registry.resource_index(rid) {
+                            match registry.resources[slot].kind {
+                                ResourceKind::Stockpile => {
+                                    self.faction_resource_rates[fidx][slot] -= amt;
+                                    self.add_resource(self.units.faction[idx], slot, -amt * dt);
+                                }
+                                ResourceKind::Balance => {
+                                    self.faction_resource_rates[fidx][slot] -= amt;
+                                }
+                                ResourceKind::Cap => {
+                                    self.faction_resource_rates[fidx][slot] += amt;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Count unit Cap usage from `extra_costs` (e.g. `extra_costs = { pop = 2.0 }`)
+                if !def.extra_costs.is_empty() {
+                    for (rid, &amt) in &def.extra_costs {
+                        if let Some(slot) = registry.resource_index(rid) {
+                            if registry.resources[slot].kind == ResourceKind::Cap {
+                                self.faction_resource_rates[fidx][slot] += amt;
+                            }
+                        }
+                    }
+                }
+            }
 
-            // Veteran passive self-repair (+2.5 HP/s per rank)
+            // Veteran passive self-repair (from rules.toml!)
             if completed && self.units.rank[idx] > 0 {
                 let max_hp = self.units.effective_max_hp(idx, def);
                 if self.units.hp[idx] < max_hp {
                     self.units.hp[idx] =
-                        (self.units.hp[idx] + self.units.rank[idx] as f32 * 2.5 * dt).min(max_hp);
+                        (self.units.hp[idx] + self.units.rank[idx] as f32 * vet_regen * dt)
+                            .min(max_hp);
+                }
+            }
+
+            // Active ability cooldown & temporary Buff expiration
+            if idx < self.units.ability_cd.len() {
+                if self.units.ability_cd[idx] > 0.0 {
+                    self.units.ability_cd[idx] = (self.units.ability_cd[idx] - dt).max(0.0);
+                }
+                if self.units.buff_timer[idx] > 0.0 {
+                    self.units.buff_timer[idx] -= dt;
+                    if self.units.buff_timer[idx] <= 0.0 {
+                        self.units.buff_timer[idx] = 0.0;
+                        self.units.buff_speed_mult[idx] = 1.0;
+                        self.units.buff_fire_rate_mult[idx] = 1.0;
+                        self.units.buff_armor_bonus[idx] = 0.0;
+                    }
                 }
             }
 
@@ -136,11 +222,16 @@ impl SimWorld {
                 }
             }
 
-            // Factory production queue (only when building is completed!)
+            // Factory production queue (scales with Balance resource efficiency, e.g. Low Power slows production!)
             if completed {
                 if let Some(&next_def_id) = self.units.build_queue[idx].front() {
                     let prod_def = registry.get(next_def_id);
-                    self.units.build_progress[idx] += dt;
+                    let eff = if fidx < MAX_FACTIONS {
+                        self.faction_power_efficiency[fidx]
+                    } else {
+                        1.0
+                    };
+                    self.units.build_progress[idx] += dt * eff;
                     if self.units.build_progress[idx] >= prod_def.build_time {
                         self.units.build_progress[idx] = 0.0;
                         self.units.build_queue[idx].pop_front();
@@ -155,6 +246,19 @@ impl SimWorld {
                             spawn_pos,
                             self.units.rally_point[idx],
                         ));
+                    }
+                }
+            }
+        }
+
+        // Recompute per-faction Balance resource efficiency (e.g. Power deficit slows factories & turrets!)
+        self.faction_power_efficiency = [1.0; MAX_FACTIONS];
+        for (slot, rdef) in registry.resources.iter().enumerate().take(MAX_RESOURCES) {
+            if rdef.kind == ResourceKind::Balance {
+                for f in 0..MAX_FACTIONS {
+                    if self.faction_resource_rates[f][slot] < -0.01 {
+                        self.faction_power_efficiency[f] = self.faction_power_efficiency[f]
+                            .min(rdef.low_balance_penalty.clamp(0.15, 1.0));
                     }
                 }
             }
@@ -183,6 +287,13 @@ impl SimWorld {
                         pos: self.units.pos[tidx],
                         def_id: self.units.def_id[tidx],
                     });
+                    if self.script_engine.has_scripts() {
+                        completed_buildings.push((
+                            tdef.id.clone(),
+                            self.units.faction[tidx],
+                            self.units.pos[tidx],
+                        ));
+                    }
                 }
             }
             if self.vfx_events.len() < 7500 {
@@ -220,6 +331,31 @@ impl SimWorld {
                 pos: spawn_pos,
                 def_id,
             });
+            if self.script_engine.has_scripts() {
+                let dname = registry.get(def_id).id.clone();
+                self.dispatch_script_hook(
+                    "on_unit_spawned",
+                    vec![
+                        Dynamic::from(dname),
+                        Dynamic::from(faction.0 as i64),
+                        Dynamic::from(spawn_pos.x as f64),
+                        Dynamic::from(spawn_pos.y as f64),
+                    ],
+                    registry,
+                );
+            }
+        }
+        for (bname, bfac, bpos) in completed_buildings {
+            self.dispatch_script_hook(
+                "on_building_completed",
+                vec![
+                    Dynamic::from(bname),
+                    Dynamic::from(bfac.0 as i64),
+                    Dynamic::from(bpos.x as f64),
+                    Dynamic::from(bpos.y as f64),
+                ],
+                registry,
+            );
         }
     }
 

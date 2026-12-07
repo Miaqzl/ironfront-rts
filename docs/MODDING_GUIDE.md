@@ -295,3 +295,139 @@ Ironfront RTS 的细节引擎专为大规模万人战场设计，Modder 遵循�
    - 中等特征（柴油尾烟、电火花）：建议 `min_zoom = 0.35 ~ 0.45`；
    - 战术关键反馈（战损浓烟）：建议 `min_zoom = 0.25 ~ 0.30`。
 3. **避免将 `interval` 设得过小**：单发射器建议 `interval >= 0.14` 秒；若要更厚重的效果，优先调大特效的 `size` 与 `grow`，而非疯狂提高发射频率。
+
+
+---
+
+# V1.0 全沙盒 Mod 引擎扩展指南（多 Mod 覆写 / 全局规则 / 多资源 / 主动技能 / 自定义 UI / Rhai 脚本）
+
+从 **V1.0** 起，Modder 无需修改一行 Rust 代码，即可掌控从全局数值公式、自定义多资源经济、单位主动技能到自定义 HUD 面板与事件脚本的**整套 RTS 沙盒**。官方仓库自带完整示范 Mod：`mods/tactical_command_demo/`，打开主菜单 **「模组管理」** 勾选并点击 **「💾 应用并热重载全部 Mod」** 即可体验。
+
+---
+
+## 11. 多 Mod 分层包结构与局部补丁 (`mods/<mod_id>/mod.toml`)
+
+```text
+mods/my_mod/
+├── mod.toml                  # 模组清单 (id, name, version, author, description, load_order)
+├── rules.toml                # 可选：全局战斗/老兵/经济/胜负规则（支持只写想改的字段！）
+├── resources.toml            # 可选：自定义多资源（资金/电力/石油/人口/战术点，最多 8 种）
+├── units/*.toml              # 可选：新增单位 或 用同 id 对官方单位做局部补丁合并！
+├── buildings/*.toml          # 可选：新增建筑 或 局部补丁
+├── effects/*.toml            # 可选：自定义粒子/烟雾模板
+├── sprites/*.png             # 可选：覆盖任意单位/弹药/爆炸贴图或新增自定义贴图
+├── audio/*.wav|.ogg|.mp3     # 可选：覆盖或新增自定义音效
+├── ui/theme.toml             # 可选：全游戏 HUD 与菜单皮肤颜色/圆角定制
+├── ui/panels/*.toml          # 可选：新建任意声明式自定义 HUD 面板与按钮
+└── scripts/*.rhai            # 可选：沙盒化 Rhai 实时事件脚本
+```
+
+- **深度补丁合并（Deep Overlay Merge）**：若 Mod 中放置的 `units/main_battle_tank.toml` 只写了 `id = "main_battle_tank"` 与 `max_hp = 800.0`，引擎会自动保留官方坦克的全部武器、贴图与挂点，仅覆写你改动的字段！
+
+---
+
+## 12. 全局底层规则 (`rules.toml`)
+
+```toml
+[combat]
+armor_mitigation_factor = 8.0        # 护甲减伤公式系数
+highland_range_bonus = 0.12          # 高地射程加成
+highland_sight_bonus = 0.20          # 高地视野加成
+friendly_fire = false                # 是否允许误伤友军
+
+[veterancy]
+xp_per_kill_cost_ratio = 0.25        # 击杀经验占比
+rank_thresholds = [75.0, 200.0, 450.0]
+hp_bonus_per_rank = 0.12
+fire_rate_bonus_per_rank = 0.12
+regen_per_rank = 2.5
+
+[economy]
+sell_refund_ratio = 0.75             # 拆除回收比例
+blueprint_refund_ratio = 1.00        # 刚放置蓝图取消退款比例
+cancel_queue_refund_ratio = 1.00     # 取消待产队列退款比例
+
+[victory]
+mode = "annihilation"                # annihilation | scripted（交由脚本 declare_victory 判定）
+```
+
+---
+
+## 13. 自定义多资源经济 (`resources.toml`)
+
+支持三种资源类型（`kind`）：
+- `stockpile`：累积型货币（如资金、石油、铀矿、战术点数），可存可花；
+- `balance`：实时供需平衡型（如红警电力 MW），净值为负时自动触发 `low_balance_penalty`（降低全基地生产与火力效率并在顶栏标红警告！）；
+- `cap`：上限占用型（如人口/补给），显示 `已用/上限`，达到上限时阻止生产新单位。
+
+在任意单位/建筑 TOML 中通过以下三个表接入多资源：
+```toml
+[extra_costs]               # 建造/生产额外消耗（Cap 资源自动计入人口占用）
+oil = 40.0
+pop = 2.0
+
+[resource_production]       # 完工后持续产出或提供电力/人口上限
+power = 60.0
+command_pts = 0.05
+
+[resource_upkeep]           # 持续耗电或持续消耗维护费
+power = 25.0
+```
+
+---
+
+## 14. 单位主动技能 (`[[abilities]]`)
+
+在任意单位/建筑 TOML 追加 `[[abilities]]`，即可在右侧指挥面板自动生成带冷却条的技能按钮：
+
+```toml
+[[abilities]]
+id = "tank_overdrive"
+display_name = "紧急超频推进"
+description = "6 秒内移速 +45%、射速 +35%、装甲 +6"
+target_mode = "instant"       # instant（瞬发）| point_target（点击后在战场标定坐标）
+cooldown = 16.0
+buff_duration = 6.0
+buff_speed_mult = 1.45
+buff_fire_rate_mult = 1.35
+buff_armor_bonus = 6.0
+heal_amount = 0.0             # 可选：瞬时回复血量
+area_damage = 0.0             # 可选：范围伤害打击
+area_radius = 0.0
+area_armor_pen = 0.0
+# transform_to = "siege_tank" # 可选：原地变形为另一个单位 ID！
+trigger_script = true
+
+[abilities.resource_costs]
+credits = 60.0
+```
+
+---
+
+## 15. 自定义 UI 换肤与声明式面板 (`ui/theme.toml` & `ui/panels/*.toml`)
+
+- **全游戏换肤** (`ui/theme.toml`)：修改 `panel_bg`、`header_bg`、`border`、`card_bg`、`card_hover`、`text`、`accent_primary`、`accent_warning`、`accent_danger`、`rounding` 即可一键更换整套军工/沙漠/冷战/科幻皮肤。
+- **新建自定义 HUD 面板** (`ui/panels/my_panel.toml`)：支持 `anchor`（`top_center` / `bottom_center` / `left_center` / `right_center` / `top_left` / `bottom_left`）和控件 `label` / `progress_bar` / `button` / `separator`。
+- 按钮点击后自动走确定性指令 `SimCommand::ModUiAction`（天然兼容存档、回放与未来联机！）并回调脚本 `on_ui_action`。
+
+---
+
+## 16. 沙盒化 Rhai 事件脚本 API (`scripts/*.rhai`)
+
+引擎内置纯 Rust 沙盒化的 Rhai 脚本运行时（无文件/网络权限，强制单次 50,000 操作上限防死循环，确定性 RNG 保证回放 100% 一致）。
+
+### 可实现的事件钩子函数
+| 钩子签名 | 触发时机 |
+| :--- | :--- |
+| `fn on_match_start(api)` | 对局第 1 帧启动时触发一次 |
+| `fn on_timer(api, timer_id)` | 注册的周期/单次计时器到期时触发 |
+| `fn on_unit_spawned(api, def_name, faction, x, y)` | 工厂生产出新单位时 |
+| `fn on_unit_killed(api, victim_def, victim_fac, killer_fac, x, y)` | 任意单位/建筑被摧毁时 |
+| `fn on_building_completed(api, def_name, faction, x, y)` | 工兵建成建筑时 |
+| `fn on_ability_cast(api, faction, ability_id, x, y)` | 单位施放主动技能时 |
+| `fn on_ui_action(api, faction, panel_id, action_id, x, y)` | 玩家点击 Mod 自定义 UI 按钮时 |
+
+### `api` 沙盒方法速查
+- **查询**：`tick()`、`world_width()`、`world_height()`、`spawn_x(fac)`、`spawn_y(fac)`、`get_resource(fac, res_id)`、`count_units(fac, def_name)`、`get_var(key)` / `set_var(key, val)`、`get_str(key)` / `set_str(key, val)`、`rand_range(lo, hi)`
+- **世界操控**：`add_resource(fac, res_id, amt)`、`spend_resource(fac, res_id, amt)`、`spawn_unit(def_name, fac, x, y)`、`deal_area_damage(src_fac, x, y, radius, dmg, ap)`、`spawn_explosion(x, y, radius)`、`push_alert(fac, msg, x, y)`、`declare_victory(team)`、`set_timer(id, seconds, repeat)`
+- **实时改 UI**：`ui_set_panel_visible(pid, vis)`、`ui_set_text(pid, wid, txt)`、`ui_set_progress(pid, wid, val)`、`ui_set_visible(pid, wid, vis)`、`ui_show_toast(txt, seconds)`

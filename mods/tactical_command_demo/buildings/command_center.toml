@@ -1,0 +1,6 @@
+# 局部补丁：指挥中心额外提供 +60 MW 电力并缓慢产出战术点
+id = "command_center"
+
+[resource_production]
+power = 60.0
+command_pts = 0.05

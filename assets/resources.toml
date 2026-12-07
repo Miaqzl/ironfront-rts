@@ -1,0 +1,13 @@
+# Ironfront RTS — Official Resource Definitions
+# Slot 0 is always `credits`. Mods can append up to 7 additional resources (Stockpile / Balance / Cap)!
+
+[[resources]]
+id = "credits"
+display_name = "资金"
+prefix = "$"
+suffix = ""
+color = [98, 242, 118]
+kind = "stockpile"
+starting_amount = 2500.0
+base_capacity = 0.0
+low_balance_penalty = 1.0

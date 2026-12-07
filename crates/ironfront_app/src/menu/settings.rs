@@ -1,6 +1,7 @@
 use egui::{Align2, Color32, RichText};
 use ironfront_data::{
-    AttackRangeMode, DataRegistry, FrameRateMode, HudAnchor, MousePanMode, UserSettings,
+    AttackRangeMode, DataRegistry, FrameRateMode, HudAnchor, ModLoadConfig, MousePanMode,
+    UserSettings,
 };
 
 use super::saves_replays::{draw_replays_window, draw_saves_window};
@@ -42,21 +43,125 @@ pub(super) fn draw_sub_panel(
                 });
         }
         MenuSubPanel::Mods => {
-            egui::Window::new("模组与自定义贴图管理")
-                .anchor(Align2::CENTER_CENTER, [80.0, 0.0])
+            egui::Window::new("模组沙盒管理器 (V1.0 Multi-Mod Overlay)")
+                .anchor(Align2::CENTER_CENTER, [60.0, 0.0])
                 .resizable(false)
                 .collapsible(false)
-                .default_width(440.0)
+                .default_width(540.0)
                 .show(ctx, |ui| {
-                    ui.label(format!("当前已加载数据配置: {} 个单位与建筑", registry.len()));
+                    ui.label(
+                        RichText::new(format!(
+                            "当前生效数据: {} 单位/建筑 | {} 特效 | {} 资源体系 | {} 自定义面板 | {} Rhai 脚本 | 已启用 {} 个 Mod",
+                            registry.len(),
+                            registry.effect_count(),
+                            registry.resources.len(),
+                            registry.ui_panels.len(),
+                            registry.scripts.len(),
+                            registry.active_mods.len()
+                        ))
+                        .size(12.0)
+                        .color(Color32::from_rgb(130, 238, 145)),
+                    );
                     ui.separator();
-                    ui.label("• 新增/魔改兵种: 直接编辑或放入 assets/units/**/*.toml");
-                    ui.label("• 任意分辨率高清贴图: 将 <sprite_key>.png 放入 assets/sprites/custom/");
-                    ui.label("• 游戏内自动按 TOML 的 visual_size 无损缩放，不限制 PNG 像素尺寸！");
-                    ui.add_space(10.0);
+
+                    if menu.discovered_mods.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "尚未在 mods/ 目录检测到模组。新建 mods/<mod_id>/mod.toml 即可创建支持规则/多资源/技能/自定义UI/脚本的完整模组！",
+                            )
+                            .color(Color32::GRAY),
+                        );
+                    } else {
+                        let mut move_up: Option<usize> = None;
+                        let mut move_down: Option<usize> = None;
+                        let count = menu.discovered_mods.len();
+                        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                            for (i, m) in menu.discovered_mods.iter_mut().enumerate() {
+                                egui::Frame::none()
+                                    .fill(Color32::from_rgb(24, 29, 23))
+                                    .stroke(egui::Stroke::new(
+                                        1.0_f32,
+                                        if m.enabled {
+                                            Color32::from_rgb(98, 220, 118)
+                                        } else {
+                                            Color32::from_rgb(64, 72, 60)
+                                        },
+                                    ))
+                                    .inner_margin(egui::Margin::same(6.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.checkbox(&mut m.enabled, "");
+                                            ui.strong(format!(
+                                                "{}  v{}",
+                                                m.manifest.name, m.manifest.version
+                                            ));
+                                            ui.label(
+                                                RichText::new(format!("by {}", m.manifest.author))
+                                                    .size(11.5)
+                                                    .color(Color32::GRAY),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if i + 1 < count && ui.small_button("▼").clicked() {
+                                                        move_down = Some(i);
+                                                    }
+                                                    if i > 0 && ui.small_button("▲").clicked() {
+                                                        move_up = Some(i);
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        if !m.manifest.description.is_empty() {
+                                            ui.label(
+                                                RichText::new(&m.manifest.description)
+                                                    .size(11.5)
+                                                    .color(Color32::from_rgb(190, 200, 184)),
+                                            );
+                                        }
+                                        let mut tags = Vec::new();
+                                        if m.has_rules { tags.push("📜全局规则".to_string()); }
+                                        if m.has_resources { tags.push("💎自定义资源".to_string()); }
+                                        if m.has_theme { tags.push("🎨UI皮肤".to_string()); }
+                                        if m.ui_panel_count > 0 { tags.push(format!("🖥自定义面板×{}", m.ui_panel_count)); }
+                                        if m.script_count > 0 { tags.push(format!("⚡Rhai脚本×{}", m.script_count)); }
+                                        if m.unit_patch_count > 0 { tags.push(format!("🔧兵种/补丁×{}", m.unit_patch_count)); }
+                                        if !tags.is_empty() {
+                                            ui.label(
+                                                RichText::new(tags.join("  "))
+                                                    .size(11.0)
+                                                    .color(Color32::from_rgb(242, 198, 86)),
+                                            );
+                                        }
+                                    });
+                                ui.add_space(4.0);
+                            }
+                        });
+                        if let Some(i) = move_up {
+                            menu.discovered_mods.swap(i, i - 1);
+                        }
+                        if let Some(i) = move_down {
+                            menu.discovered_mods.swap(i, i + 1);
+                        }
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("🔄 重新加载配置与贴图").clicked() {
+                        if ui.button("💾 应用并热重载全部 Mod").clicked() {
+                            let cfg = ModLoadConfig {
+                                enabled_mods: menu
+                                    .discovered_mods
+                                    .iter()
+                                    .filter(|m| m.enabled)
+                                    .map(|m| m.manifest.id.clone())
+                                    .collect(),
+                            };
+                            let _ = cfg.save(std::path::Path::new("mods"));
                             actions.push(MenuAction::ReloadData);
+                        }
+                        if ui.button("🔍 重新扫描 mods/").clicked() {
+                            menu.refresh_mods();
                         }
                         if ui.button("关闭").clicked() {
                             menu.sub_panel = MenuSubPanel::None;

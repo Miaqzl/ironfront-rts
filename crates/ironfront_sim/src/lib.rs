@@ -4,6 +4,7 @@ pub mod events;
 pub mod flowfield;
 pub mod fog;
 pub mod map;
+pub mod script;
 pub mod spatial;
 pub mod world;
 
@@ -11,4 +12,5 @@ pub use bot_api::*;
 pub use events::*;
 pub use fog::*;
 pub use map::*;
+pub use script::*;
 pub use world::*;

@@ -66,6 +66,17 @@ pub struct UnitStore {
     pub weapon_charge: Vec<f32>,
     pub pd_cd: Vec<f32>,
     pub vfx_timer: Vec<f32>,
+    /// Active ability cooldown & temporary buff multipliers (V1.0 Modding Engine).
+    #[serde(default)]
+    pub ability_cd: Vec<f32>,
+    #[serde(default)]
+    pub buff_timer: Vec<f32>,
+    #[serde(default)]
+    pub buff_speed_mult: Vec<f32>,
+    #[serde(default)]
+    pub buff_fire_rate_mult: Vec<f32>,
+    #[serde(default)]
+    pub buff_armor_bonus: Vec<f32>,
 
     pub order: Vec<OrderKind>,
     pub move_target: Vec<Vec2>,
@@ -110,6 +121,11 @@ impl UnitStore {
             weapon_charge: Vec::with_capacity(cap),
             pd_cd: Vec::with_capacity(cap),
             vfx_timer: Vec::with_capacity(cap),
+            ability_cd: Vec::with_capacity(cap),
+            buff_timer: Vec::with_capacity(cap),
+            buff_speed_mult: Vec::with_capacity(cap),
+            buff_fire_rate_mult: Vec::with_capacity(cap),
+            buff_armor_bonus: Vec::with_capacity(cap),
             order: Vec::with_capacity(cap),
             move_target: Vec::with_capacity(cap),
             patrol_waypoints: Vec::with_capacity(cap),
@@ -239,6 +255,13 @@ impl UnitStore {
             self.weapon_charge[idx] = 0.0;
             self.pd_cd[idx] = 0.0;
             self.vfx_timer[idx] = 0.0;
+            if idx < self.ability_cd.len() {
+                self.ability_cd[idx] = 0.0;
+                self.buff_timer[idx] = 0.0;
+                self.buff_speed_mult[idx] = 1.0;
+                self.buff_fire_rate_mult[idx] = 1.0;
+                self.buff_armor_bonus[idx] = 0.0;
+            }
             self.order[idx] = OrderKind::Idle;
             self.move_target[idx] = pos;
             self.patrol_waypoints[idx].clear();
@@ -287,6 +310,11 @@ impl UnitStore {
             self.weapon_charge.push(0.0);
             self.pd_cd.push(0.0);
             self.vfx_timer.push(0.0);
+            self.ability_cd.push(0.0);
+            self.buff_timer.push(0.0);
+            self.buff_speed_mult.push(1.0);
+            self.buff_fire_rate_mult.push(1.0);
+            self.buff_armor_bonus.push(0.0);
             self.order.push(OrderKind::Idle);
             self.move_target.push(pos);
             self.patrol_waypoints.push(Vec::new());

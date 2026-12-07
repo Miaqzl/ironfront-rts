@@ -3,9 +3,12 @@ use std::collections::VecDeque;
 use egui::{Align2, Color32, Pos2, Rect, RichText, Stroke, Vec2 as EguiVec2};
 use glam::Vec2;
 use ironfront_core::{FactionId, FlightState, MovementDomain, TerrainType, UnitDefId, UnitId};
-use ironfront_data::{DataRegistry, HudAnchor, UserSettings};
+use ironfront_data::{
+    AbilityTargetMode, DataRegistry, HudAnchor, ResourceKind, UiPanelAnchor, UiWidgetKind,
+    UserSettings,
+};
 use ironfront_render::Camera2D;
-use ironfront_sim::{BattleAlert, BattleAlertKind, SimWorld, FOG_EXPLORED};
+use ironfront_sim::{BattleAlert, BattleAlertKind, ModCustomAlert, SimWorld, FOG_EXPLORED};
 
 // Cohesive Modern Military Command Console Palette (Olive-Gunmetal Matte Steel)
 const MIL_BG: Color32 = Color32::from_rgb(18, 22, 18);
@@ -47,6 +50,17 @@ pub enum HudAction {
     SellSelectedBuildings,
     /// Jump camera directly to a world coordinate (e.g. clicking a battlefield alert).
     JumpCameraTo(Vec2),
+    /// Cast a data-driven or scripted unit active ability (`[[abilities]]`).
+    CastAbility {
+        ability_id: String,
+        point_target: bool,
+    },
+    /// Trigger a declarative Mod custom UI button action (`ui/panels/*.toml` -> Rhai `on_ui_action`).
+    ModUiAction {
+        panel_id: String,
+        action_id: String,
+        point_target: bool,
+    },
     StartPlaceBuilding(UnitDefId),
     SpawnStressWave(usize),
     ResetBattle,
@@ -71,6 +85,29 @@ pub struct HudState {
 }
 
 impl HudState {
+    pub fn ingest_custom_alerts(
+        &mut self,
+        custom_alerts: &[ModCustomAlert],
+        player_faction: FactionId,
+    ) {
+        for ca in custom_alerts {
+            if ca.faction != player_faction {
+                continue;
+            }
+            self.last_alert_pos = Some(ca.pos);
+            self.alerts.push_back(HudAlertEntry {
+                kind: BattleAlertKind::BuildingCompleted,
+                pos: ca.pos,
+                message: ca.message.clone(),
+                age: 0.0,
+                max_age: 7.0,
+            });
+            while self.alerts.len() > 6 {
+                self.alerts.pop_front();
+            }
+        }
+    }
+
     pub fn ingest_alerts(
         &mut self,
         sim_alerts: &[BattleAlert],
@@ -416,13 +453,14 @@ pub fn draw_hud(
             });
     }
 
-    // 2. Crisp Military LED Credits Strip (docked right beside the top-right minimap!)
+    // 2. Dynamic Multi-Resource Military LED Strip (renders `credits` + ANY Mod-defined Stockpile/Balance/Cap resources!)
     let mm_sz = settings.minimap_size.max(204.0);
     let credits_offset_x = if settings.minimap_anchor == HudAnchor::TopRight {
         -(mm_sz + 20.0)
     } else {
         -8.0
     };
+    let pf_idx = FactionId::PLAYER.0 as usize;
     egui::Area::new(egui::Id::new("credits_badge"))
         .anchor(Align2::RIGHT_TOP, [credits_offset_x, 6.0])
         .show(ctx, |ui| {
@@ -430,21 +468,179 @@ pub fn draw_hud(
                 .fill(MIL_HEADER)
                 .inner_margin(egui::Margin::symmetric(10.0, 5.0))
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "${:.0} (+{:.0})",
-                                world.credits(FactionId::PLAYER),
-                                world.income(FactionId::PLAYER)
-                            ))
-                            .size(16.0)
-                            .strong()
-                            .color(MIL_GREEN),
-                        )
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        for (slot, rdef) in registry.resources.iter().enumerate() {
+                            let base_col = Color32::from_rgb(rdef.color[0], rdef.color[1], rdef.color[2]);
+                            let (txt, col) = match rdef.kind {
+                                ResourceKind::Stockpile => {
+                                    let amt = world.resource_amount(FactionId::PLAYER, slot);
+                                    let rate = if slot == 0 {
+                                        world.income(FactionId::PLAYER)
+                                    } else {
+                                        world.faction_resource_rates[pf_idx][slot]
+                                    };
+                                    let sign = if rate >= 0.0 { "+" } else { "" };
+                                    (
+                                        format!("{}{:.0}{} ({}{:.0})", rdef.prefix, amt, rdef.suffix, sign, rate),
+                                        base_col,
+                                    )
+                                }
+                                ResourceKind::Balance => {
+                                    let net = world.faction_resource_rates[pf_idx][slot];
+                                    let sign = if net >= 0.0 { "+" } else { "" };
+                                    if net < -0.01 {
+                                        (
+                                            format!("{} {}{:.0}{} (低效!)", rdef.display_name, sign, net, rdef.suffix),
+                                            MIL_RED,
+                                        )
+                                    } else {
+                                        (
+                                            format!("{} {}{:.0}{}", rdef.display_name, sign, net, rdef.suffix),
+                                            base_col,
+                                        )
+                                    }
+                                }
+                                ResourceKind::Cap => {
+                                    let used = world.faction_resource_rates[pf_idx][slot];
+                                    let cap = world.faction_resource_caps[pf_idx][slot];
+                                    let col = if used >= cap && cap > 0.0 { MIL_RED } else { base_col };
+                                    (
+                                        format!("{} {:.0}/{:.0}{}", rdef.display_name, used, cap, rdef.suffix),
+                                        col,
+                                    )
+                                }
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(txt)
+                                        .size(if slot == 0 { 16.0 } else { 13.5 })
+                                        .strong()
+                                        .color(col),
+                                )
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                            );
+                        }
+                    });
                 });
         });
+
+    // 2b. Declarative Mod Custom UI Panels (`ui/panels/*.toml` + live `world.mod_ui` script state!)
+    for panel in &registry.ui_panels {
+        if !world.mod_ui.is_panel_visible(&panel.id, panel.visible) {
+            continue;
+        }
+        let anchor = match panel.anchor {
+            UiPanelAnchor::TopCenter => Align2::CENTER_TOP,
+            UiPanelAnchor::BottomCenter => Align2::CENTER_BOTTOM,
+            UiPanelAnchor::LeftCenter => Align2::LEFT_CENTER,
+            UiPanelAnchor::RightCenter => Align2::RIGHT_CENTER,
+            UiPanelAnchor::TopLeft => Align2::LEFT_TOP,
+            UiPanelAnchor::BottomLeft => Align2::LEFT_BOTTOM,
+        };
+        let default_off = match panel.anchor {
+            UiPanelAnchor::TopCenter => [0.0, 8.0],
+            UiPanelAnchor::BottomCenter => [0.0, -10.0],
+            UiPanelAnchor::LeftCenter => [8.0, 0.0],
+            UiPanelAnchor::RightCenter => [-8.0, 0.0],
+            UiPanelAnchor::TopLeft => [8.0, 48.0],
+            UiPanelAnchor::BottomLeft => [8.0, -120.0],
+        };
+        let off = [default_off[0] + panel.offset[0], default_off[1] + panel.offset[1]];
+        egui::Area::new(egui::Id::new(format!("mod_panel_{}", panel.id)))
+            .anchor(anchor, off)
+            .show(ctx, |ui| {
+                military_frame()
+                    .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                    .show(ui, |ui| {
+                        ui.set_max_width(panel.width.max(160.0));
+                        if !panel.title.is_empty() {
+                            ui.label(RichText::new(&panel.title).size(12.5).strong().color(MIL_AMBER));
+                            ui.separator();
+                        }
+                        for w in &panel.widgets {
+                            if !world.mod_ui.is_widget_visible(&panel.id, &w.id, w.visible) {
+                                continue;
+                            }
+                            let txt = world.mod_ui.get_text(&panel.id, &w.id, &w.text);
+                            let custom_col = w.color.map(|c| Color32::from_rgb(c[0], c[1], c[2]));
+                            match w.kind {
+                                UiWidgetKind::Label => {
+                                    ui.label(
+                                        RichText::new(txt)
+                                            .size(12.0)
+                                            .color(custom_col.unwrap_or(MIL_TEXT)),
+                                    );
+                                }
+                                UiWidgetKind::ProgressBar => {
+                                    let val = world
+                                        .mod_ui
+                                        .get_progress(&panel.id, &w.id, w.value)
+                                        .clamp(0.0, 1.0);
+                                    let mut bar = egui::ProgressBar::new(val)
+                                        .fill(custom_col.unwrap_or(MIL_CYAN));
+                                    if !txt.is_empty() {
+                                        bar = bar.text(txt);
+                                    }
+                                    ui.add(bar);
+                                }
+                                UiWidgetKind::Button => {
+                                    let btn = egui::Button::new(
+                                        RichText::new(txt)
+                                            .size(12.0)
+                                            .strong()
+                                            .color(custom_col.unwrap_or(MIL_TEXT)),
+                                    );
+                                    let resp = ui.add_sized(
+                                        EguiVec2::new((panel.width - 16.0).max(120.0), 26.0),
+                                        btn,
+                                    );
+                                    if resp.clicked() {
+                                        if let Some(ref act) = w.on_click {
+                                            actions.push(HudAction::ModUiAction {
+                                                panel_id: panel.id.clone(),
+                                                action_id: act.clone(),
+                                                point_target: w.point_target,
+                                            });
+                                        }
+                                    }
+                                    if !w.tooltip.is_empty() {
+                                        resp.on_hover_text(&w.tooltip);
+                                    }
+                                }
+                                UiWidgetKind::Separator => {
+                                    ui.separator();
+                                }
+                            }
+                        }
+                    });
+            });
+    }
+
+    // 2c. Scripted Mod Toast Banners (center-top ephemeral notifications!)
+    if !world.mod_ui.toasts.is_empty() {
+        egui::Area::new(egui::Id::new("mod_script_toasts"))
+            .anchor(Align2::CENTER_TOP, [0.0, 148.0])
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    for (txt, rem) in &world.mod_ui.toasts {
+                        let a = (rem.clamp(0.0, 1.0) * 240.0) as u8;
+                        egui::Frame::none()
+                            .fill(Color32::from_rgba_unmultiplied(18, 24, 18, a))
+                            .stroke(Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(242, 194, 68, a)))
+                            .inner_margin(egui::Margin::symmetric(12.0, 5.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(txt)
+                                        .size(13.5)
+                                        .strong()
+                                        .color(Color32::from_rgba_unmultiplied(250, 224, 110, a)),
+                                );
+                            });
+                    }
+                });
+            });
+    }
 
     // 3. Tactical Minimap (Terrain + Explored Strategic Resource Veins + Units + Pulsing Alert Pings!)
     let mut mm_win = egui::Window::new("战术小地图")
@@ -770,6 +966,46 @@ pub fn draw_hud(
                     }
                     ui.end_row();
                 });
+        }
+
+        // Unit Active Abilities Grid (`[[abilities]]` in unit/mod TOML!)
+        if !def.abilities.is_empty() && comp >= 0.99 {
+            ui.add_space(4.0);
+            let cd = world.units.ability_cd.get(first_idx).copied().unwrap_or(0.0);
+            let buff_rem = world.units.buff_timer.get(first_idx).copied().unwrap_or(0.0);
+            for ab in &def.abilities {
+                let lbl = if cd > 0.1 {
+                    format!("⏳ {} ({:.1}s)", ab.display_name, cd)
+                } else if buff_rem > 0.1 {
+                    format!("⚡ {} [生效 {:.1}s]", ab.display_name, buff_rem)
+                } else {
+                    format!("⚡ {}", ab.display_name)
+                };
+                let btn = egui::Button::new(
+                    RichText::new(lbl)
+                        .size(12.0)
+                        .strong()
+                        .color(if cd > 0.1 { MIL_MUTED } else { MIL_AMBER }),
+                )
+                .fill(if cd > 0.1 { MIL_HEADER } else { Color32::from_rgb(38, 44, 28) })
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    if cd > 0.1 { MIL_BORDER_INNER } else { MIL_AMBER },
+                ));
+                let resp = ui.add_enabled(
+                    cd <= 0.1,
+                    btn.min_size(EguiVec2::new(panel_w - 12.0, 28.0)),
+                );
+                if resp.clicked() {
+                    actions.push(HudAction::CastAbility {
+                        ability_id: ab.id.clone(),
+                        point_target: ab.target_mode == AbilityTargetMode::PointTarget,
+                    });
+                }
+                if !ab.description.is_empty() {
+                    resp.on_hover_text(format!("{}\n冷却: {:.0}s", ab.description, ab.cooldown));
+                }
+            }
         }
 
         // Collect all selected controllable buildings & factories for multi-factory production & sell refund!

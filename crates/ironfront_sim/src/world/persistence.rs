@@ -193,6 +193,21 @@ impl SimWorld {
         if save.units.hull_recoil.len() < ulen {
             save.units.hull_recoil.resize(ulen, 0.0);
         }
+        if save.units.ability_cd.len() < ulen {
+            save.units.ability_cd.resize(ulen, 0.0);
+        }
+        if save.units.buff_timer.len() < ulen {
+            save.units.buff_timer.resize(ulen, 0.0);
+        }
+        if save.units.buff_speed_mult.len() < ulen {
+            save.units.buff_speed_mult.resize(ulen, 1.0);
+        }
+        if save.units.buff_fire_rate_mult.len() < ulen {
+            save.units.buff_fire_rate_mult.resize(ulen, 1.0);
+        }
+        if save.units.buff_armor_bonus.len() < ulen {
+            save.units.buff_armor_bonus.resize(ulen, 0.0);
+        }
         let ww = save.map.world_width();
         let wh = save.map.world_height();
         let bots: [Option<Box<dyn BotController>>; MAX_FACTIONS] = std::array::from_fn(|_| None);
@@ -212,6 +227,18 @@ impl SimWorld {
             flow_fields: FlowFieldCache::new(32),
             faction_credits: save.faction_credits,
             faction_income: save.faction_income,
+            faction_resources: {
+                let mut r = [[0.0; ironfront_core::MAX_RESOURCES]; MAX_FACTIONS];
+                for f in 0..MAX_FACTIONS {
+                    r[f][0] = save.faction_credits[f];
+                }
+                r
+            },
+            faction_resource_rates: [[0.0; ironfront_core::MAX_RESOURCES]; MAX_FACTIONS],
+            faction_resource_caps: [[0.0; ironfront_core::MAX_RESOURCES]; MAX_FACTIONS],
+            faction_power_efficiency: [1.0; MAX_FACTIONS],
+            mod_ui: crate::script::ModUiRuntime::default(),
+            script_engine: crate::script::ModScriptEngine::new(),
             faction_teams: save.faction_teams,
             shared_ally_vision: save.shared_ally_vision,
             shared_ally_control: save.shared_ally_control,

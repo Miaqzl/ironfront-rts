@@ -51,7 +51,7 @@ impl SimWorld {
                 let on_highland =
                     map.terrain_at_world(my_pos).elevation_tier() == ElevationTier::Upper;
                 let range_bonus = if on_highland && def.domain != MovementDomain::Air {
-                    1.12
+                    1.0 + registry.rules.combat.highland_range_bonus
                 } else {
                     1.0
                 };
@@ -313,8 +313,9 @@ impl SimWorld {
                     } else {
                         0.45
                     };
+                    let buff_spd = units.buff_speed_mult.get(idx).copied().unwrap_or(1.0);
                     combined.normalize()
-                        * (def.speed * terrain_mult * speed_scale * takeoff_speed_scale)
+                        * (def.speed * terrain_mult * speed_scale * takeoff_speed_scale * buff_spd)
                 } else {
                     Vec2::ZERO
                 };
@@ -494,9 +495,17 @@ impl SimWorld {
                 }
             }
 
-            // Fire primary weapon (supports charge_time, custom barrel_fire_order, barrel_delay & fixed-hull!)
+            // Fire primary weapon (supports charge_time, custom barrel_fire_order, barrel_delay, buffs & power efficiency!)
             if let (Some(weapon), Some((tidx, tpos))) = (def.weapons.first(), dec.fire_target) {
-                let vet_cd_mult = 1.0 / (1.0 + self.units.rank[idx] as f32 * 0.12);
+                let vet_rof = registry.rules.veterancy.fire_rate_bonus_per_rank;
+                let buff_rof = self.units.buff_fire_rate_mult.get(idx).copied().unwrap_or(1.0);
+                let p_eff = self
+                    .faction_power_efficiency
+                    .get(self.units.faction[idx].0 as usize)
+                    .copied()
+                    .unwrap_or(1.0);
+                let vet_cd_mult =
+                    1.0 / ((1.0 + self.units.rank[idx] as f32 * vet_rof) * buff_rof * p_eff).max(0.2);
                 let mut ready = true;
                 if weapon.charge_time > 0.0 {
                     self.units.weapon_charge[idx] += dt;
@@ -1116,8 +1125,15 @@ impl SimWorld {
 
         let hull_incoming = shieldable + piercing_dmg;
         if hull_incoming > 0.01 {
-            let effective_armor = (def.armor - armor_pen).max(0.0);
-            let mitigated = hull_incoming * (100.0 / (100.0 + effective_armor * 8.0));
+            let bonus_armor = self
+                .units
+                .buff_armor_bonus
+                .get(target_idx)
+                .copied()
+                .unwrap_or(0.0);
+            let effective_armor = (def.armor + bonus_armor - armor_pen).max(0.0);
+            let armor_k = registry.rules.combat.armor_mitigation_factor.max(0.1);
+            let mitigated = hull_incoming * (100.0 / (100.0 + effective_armor * armor_k));
             self.units.hp[target_idx] -= mitigated;
             total_dealt += mitigated;
         }
@@ -1145,9 +1161,10 @@ impl SimWorld {
         if self.units.hp[target_idx] <= 0.0 {
             let on_water = self.map.terrain_at_world(target_pos).is_water();
             let exp_r = def.visual_size * 0.75;
-            let bounty_xp = def.cost * 0.25;
+            let bounty_xp = def.cost * registry.rules.veterancy.xp_per_kill_cost_ratio;
             let was_building = def.is_building;
             let lost_def_id = self.units.def_id[target_idx];
+            let lost_def_name = def.id.clone();
             self.units.despawn(target_idx);
             self.metrics.units_destroyed_total += 1;
 
@@ -1169,14 +1186,15 @@ impl SimWorld {
                 self.faction_stats[sf].units_killed += 1;
             }
 
-            // Award veterancy XP to killer!
+            // Award veterancy XP to killer using `rules.toml` thresholds!
+            let [t1, t2, t3] = registry.rules.veterancy.rank_thresholds;
             if let Some(kidx) = self.units.resolve(attacker_id) {
                 self.units.xp[kidx] += bounty_xp;
-                let new_rank = if self.units.xp[kidx] >= 450.0 {
+                let new_rank = if self.units.xp[kidx] >= t3 {
                     3
-                } else if self.units.xp[kidx] >= 200.0 {
+                } else if self.units.xp[kidx] >= t2 {
                     2
-                } else if self.units.xp[kidx] >= 75.0 {
+                } else if self.units.xp[kidx] >= t1 {
                     1
                 } else {
                     0
@@ -1184,7 +1202,8 @@ impl SimWorld {
                 if new_rank > self.units.rank[kidx] {
                     self.units.rank[kidx] = new_rank;
                     let kdef = registry.get(self.units.def_id[kidx]);
-                    self.units.hp[kidx] = (self.units.hp[kidx] + kdef.max_hp * 0.12)
+                    self.units.hp[kidx] = (self.units.hp[kidx]
+                        + kdef.max_hp * registry.rules.veterancy.hp_bonus_per_rank)
                         .min(self.units.effective_max_hp(kidx, kdef));
                 }
             }
@@ -1198,12 +1217,67 @@ impl SimWorld {
                 if def.sfx_death.is_some() {
                     self.vfx_events.push(VfxEvent::CustomSfx {
                         pos: target_pos,
-                        def_id: self.units.def_id[target_idx],
+                        def_id: lost_def_id,
                         weapon_idx: 0,
                         is_death: true,
                     });
                 }
             }
+
+            if self.script_engine.has_scripts() {
+                self.dispatch_script_hook(
+                    "on_unit_killed",
+                    vec![
+                        rhai::Dynamic::from(lost_def_name),
+                        rhai::Dynamic::from(target_faction.0 as i64),
+                        rhai::Dynamic::from(src_faction.0 as i64),
+                        rhai::Dynamic::from(target_pos.x as f64),
+                        rhai::Dynamic::from(target_pos.y as f64),
+                    ],
+                    registry,
+                );
+            }
+        }
+    }
+
+    /// Area damage burst callable from Mod scripts (`api.deal_area_damage`) or Active Abilities!
+    pub(super) fn deal_script_area_damage(
+        &mut self,
+        src_faction: FactionId,
+        pos: Vec2,
+        radius: f32,
+        damage: f32,
+        armor_pen: f32,
+        registry: &DataRegistry,
+    ) {
+        let mut victims = Vec::new();
+        for i in 0..self.units.len() {
+            if !self.units.alive[i] {
+                continue;
+            }
+            if !(registry.rules.combat.friendly_fire
+                || self.is_enemy(self.units.faction[i], src_faction))
+            {
+                continue;
+            }
+            let d = registry.get(self.units.def_id[i]);
+            let max_r = radius + d.radius;
+            if self.units.pos[i].distance_squared(pos) <= max_r * max_r {
+                victims.push(i);
+            }
+        }
+        for v in victims {
+            let dist = self.units.pos[v].distance(pos);
+            let falloff = (1.0 - (dist / (radius + 12.0)).clamp(0.0, 0.7)).max(0.3);
+            self.apply_damage(
+                v,
+                src_faction,
+                UnitId::INVALID,
+                damage * falloff,
+                armor_pen,
+                0.0,
+                registry,
+            );
         }
     }
 }

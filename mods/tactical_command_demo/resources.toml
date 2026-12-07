@@ -1,0 +1,20 @@
+# 在官方资金 (credits) 基础上追加 2 种自定义资源：电力 (Balance) + 战术点数 (Stockpile)
+
+[[resources]]
+id = "power"
+display_name = "⚡电力"
+prefix = ""
+suffix = "MW"
+color = [245, 208, 66]
+kind = "balance"
+base_capacity = 40.0
+low_balance_penalty = 0.55
+
+[[resources]]
+id = "command_pts"
+display_name = "🎖战术点"
+prefix = ""
+suffix = "CP"
+color = [104, 224, 248]
+kind = "stockpile"
+starting_amount = 2.0

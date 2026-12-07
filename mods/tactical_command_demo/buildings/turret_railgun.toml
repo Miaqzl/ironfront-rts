@@ -1,0 +1,5 @@
+# 局部补丁：重型磁轨炮塔持续消耗 25 MW 电力（缺电时全基地生产与火力降至 55%！）
+id = "turret_railgun"
+
+[resource_upkeep]
+power = 25.0

@@ -1,0 +1,6 @@
+# 局部覆写全局规则（仅需写出想改的字段，其余自动继承官方默认！）
+[veterancy]
+xp_per_kill_cost_ratio = 0.35
+
+[economy]
+sell_refund_ratio = 0.80

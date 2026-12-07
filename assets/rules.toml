@@ -1,0 +1,23 @@
+# Ironfront RTS — Official Base Rules (Mods can partially override any single field!)
+
+[combat]
+armor_mitigation_factor = 8.0
+highland_range_bonus = 0.12
+highland_sight_bonus = 0.20
+friendly_fire = false
+
+[veterancy]
+xp_per_kill_cost_ratio = 0.25
+rank_thresholds = [75.0, 200.0, 450.0]
+hp_bonus_per_rank = 0.12
+fire_rate_bonus_per_rank = 0.12
+regen_per_rank = 2.5
+
+[economy]
+sell_refund_ratio = 0.75
+blueprint_refund_ratio = 1.0
+cancel_queue_refund_ratio = 1.0
+vein_finite_reserves = 0.0
+
+[victory]
+mode = "annihilation"

@@ -1,0 +1,37 @@
+id = "tactical_support"
+title = "🎖 战区战术支援终端 (Mod 自定义 UI)"
+anchor = "top_center"
+offset = [0.0, 6.0]
+width = 276.0
+visible = true
+
+[[widgets]]
+id = "supply_status"
+type = "label"
+text = "战术卫星链路就绪 | 击杀敌军获赏金"
+color = [180, 232, 185]
+
+[[widgets]]
+id = "charge_bar"
+type = "progress_bar"
+text = "下一次战术点补给充能"
+value = 0.0
+color = [92, 212, 240]
+
+[[widgets]]
+id = "btn_airstrike"
+type = "button"
+text = "✈ 饱和战术空袭 ($450 + 1 CP) [选点]"
+tooltip = "点击后在战场任意位置左键标定，召唤 5 枚高爆重磅航弹打击！"
+on_click = "call_airstrike"
+point_target = true
+color = [250, 198, 76]
+
+[[widgets]]
+id = "btn_airdrop"
+type = "button"
+text = "📦 基地紧急空投坦克排 ($650 + 1 CP)"
+tooltip = "立即在己方出生点空投 2 辆主战坦克驰援防线！"
+on_click = "call_tank_drop"
+point_target = false
+color = [110, 242, 132]

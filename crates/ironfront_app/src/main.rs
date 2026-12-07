@@ -71,6 +71,8 @@ struct IronfrontApp {
     selected: Vec<UnitId>,
     control_groups: [Vec<UnitId>; 10],
     placing_building: Option<UnitDefId>,
+    armed_ability: Option<String>,
+    armed_mod_ui_action: Option<(String, String)>,
     attack_move_armed: bool,
     patrol_armed: bool,
     patrol_placed_any: bool,
@@ -97,9 +99,13 @@ impl IronfrontApp {
     fn new(assets_dir: PathBuf) -> Result<Self, String> {
         let settings_path = PathBuf::from("settings.toml");
         let settings = UserSettings::load_or_default(&settings_path);
-        let registry = DataRegistry::load_from_dir(&assets_dir)?;
-        let atlas = SpriteAtlas::build_or_load(&assets_dir)?;
-        let audio = AudioEngine::new(&assets_dir, settings.master_volume, settings.sfx_volume);
+        let mods_dir = PathBuf::from("mods");
+        let registry = DataRegistry::load_with_mods(&assets_dir, &mods_dir)?;
+        let atlas = SpriteAtlas::build_or_load_with_mods(&assets_dir, &registry.mod_asset_roots)?;
+        let mut audio = AudioEngine::new(&assets_dir, settings.master_volume, settings.sfx_volume);
+        if !registry.mod_asset_roots.is_empty() {
+            audio.reload_from_dirs(&assets_dir, &registry.mod_asset_roots);
+        }
 
         let mut world = SimWorld::new(160, 160, 2026_1206);
         world.setup_default_skirmish(&registry);
@@ -130,6 +136,8 @@ impl IronfrontApp {
             selected: Vec::new(),
             control_groups: std::array::from_fn(|_| Vec::new()),
             placing_building: None,
+            armed_ability: None,
+            armed_mod_ui_action: None,
             attack_move_armed: false,
             patrol_armed: false,
             patrol_placed_any: false,
@@ -153,7 +161,7 @@ impl IronfrontApp {
 
     fn init_gpu(&mut self, event_loop: &ActiveEventLoop) {
         let attrs = Window::default_attributes()
-            .with_title("IRONFRONT RTS v0.2 — Rust + wgpu")
+            .with_title("IRONFRONT RTS v1.0 — Rust + wgpu")
             .with_inner_size(PhysicalSize::new(1440, 900));
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         let size = window.inner_size();
@@ -206,7 +214,7 @@ impl IronfrontApp {
 
         let egui_ctx = egui::Context::default();
         install_cjk_fallback_font(&egui_ctx);
-        menu::apply_military_theme(&egui_ctx);
+        menu::apply_military_theme(&egui_ctx, &self.registry.ui_theme);
         let egui_state = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -336,6 +344,29 @@ impl IronfrontApp {
         };
         let end = self.mouse_screen;
         let world_pos = self.camera.screen_to_world(end);
+
+        if let Some((panel_id, action_id)) = self.armed_mod_ui_action.take() {
+            self.pending_cmds.push(SimCommand::ModUiAction {
+                faction: FactionId::PLAYER,
+                panel_id,
+                action_id,
+                target_pos: Some(world_pos),
+            });
+            self.audio.play_ui(SfxKind::OrderAck);
+            return;
+        }
+        if let Some(ability_id) = self.armed_ability.take() {
+            if !self.selected.is_empty() {
+                self.pending_cmds.push(SimCommand::CastAbility {
+                    faction: FactionId::PLAYER,
+                    units: self.selected.clone(),
+                    ability_id,
+                    target_pos: Some(world_pos),
+                });
+                self.audio.play_ui(SfxKind::OrderAck);
+            }
+            return;
+        }
 
         if let Some(bdef) = self.placing_building {
             let def = self.registry.get(bdef);
@@ -636,6 +667,11 @@ impl IronfrontApp {
                         FactionId::PLAYER,
                         0.0,
                     );
+                    if !self.world.mod_ui.pending_alerts.is_empty() {
+                        let custom = std::mem::take(&mut self.world.mod_ui.pending_alerts);
+                        self.hud_state
+                            .ingest_custom_alerts(&custom, FactionId::PLAYER);
+                    }
                     self.audio.consume_vfx_events(
                         &self.world.vfx_events,
                         &self.registry,
@@ -1057,15 +1093,7 @@ impl IronfrontApp {
                     self.audio.play_ui(SfxKind::OrderAck);
                 }
                 MenuAction::ReloadData => {
-                    if let Ok(reg) = DataRegistry::load_from_dir(&self.assets_dir) {
-                        self.registry = reg;
-                    }
-                    if let Ok(atl) = SpriteAtlas::build_or_load(&self.assets_dir) {
-                        self.atlas = atl;
-                        self.rebuild_renderer_if_ready();
-                    }
-                    self.audio.reload_from_dir(&self.assets_dir);
-                    self.audio.play_ui(SfxKind::OrderAck);
+                    self.reload_all_mods_and_assets();
                 }
                 MenuAction::ExitApp => self.should_exit = true,
             }
@@ -1089,15 +1117,7 @@ impl IronfrontApp {
                     self.audio.play_ui(SfxKind::UiClick);
                 }
                 HudAction::HotReloadAssets => {
-                    if let Ok(reg) = DataRegistry::load_from_dir(&self.assets_dir) {
-                        self.registry = reg;
-                    }
-                    if let Ok(atl) = SpriteAtlas::build_or_load(&self.assets_dir) {
-                        self.atlas = atl;
-                        self.rebuild_renderer_if_ready();
-                    }
-                    self.audio.reload_from_dir(&self.assets_dir);
-                    self.audio.play_ui(SfxKind::OrderAck);
+                    self.reload_all_mods_and_assets();
                 }
                 HudAction::SetSpeed(s) => self.sim_speed = s,
                 HudAction::CycleFogPerspective => {
@@ -1232,6 +1252,45 @@ impl IronfrontApp {
                         .clamp_to_world(self.world.map.world_width(), self.world.map.world_height());
                     self.audio.play_ui(SfxKind::UiClick);
                 }
+                HudAction::CastAbility {
+                    ability_id,
+                    point_target,
+                } => {
+                    if point_target {
+                        self.armed_ability = Some(ability_id);
+                        self.armed_mod_ui_action = None;
+                        self.placing_building = None;
+                        self.audio.play_ui(SfxKind::UiClick);
+                    } else if !self.selected.is_empty() {
+                        self.pending_cmds.push(SimCommand::CastAbility {
+                            faction: FactionId::PLAYER,
+                            units: self.selected.clone(),
+                            ability_id,
+                            target_pos: None,
+                        });
+                        self.audio.play_ui(SfxKind::OrderAck);
+                    }
+                }
+                HudAction::ModUiAction {
+                    panel_id,
+                    action_id,
+                    point_target,
+                } => {
+                    if point_target {
+                        self.armed_mod_ui_action = Some((panel_id, action_id));
+                        self.armed_ability = None;
+                        self.placing_building = None;
+                        self.audio.play_ui(SfxKind::UiClick);
+                    } else {
+                        self.pending_cmds.push(SimCommand::ModUiAction {
+                            faction: FactionId::PLAYER,
+                            panel_id,
+                            action_id,
+                            target_pos: None,
+                        });
+                        self.audio.play_ui(SfxKind::OrderAck);
+                    }
+                }
                 HudAction::StartPlaceBuilding(def_id) => {
                     self.placing_building = Some(def_id);
                     self.audio.play_ui(SfxKind::UiClick);
@@ -1277,6 +1336,41 @@ impl IronfrontApp {
                 }
             }
         }
+    }
+
+    fn reload_all_mods_and_assets(&mut self) {
+        let mods_dir = PathBuf::from("mods");
+        match DataRegistry::load_with_mods(&self.assets_dir, &mods_dir) {
+            Ok(reg) => {
+                self.registry = reg;
+                self.world.init_mod_runtime(&self.registry);
+                if let Some(gpu) = &self.gpu {
+                    menu::apply_military_theme(&gpu.egui_ctx, &self.registry.ui_theme);
+                }
+            }
+            Err(e) => {
+                log::error!("Failed reloading mods/assets: {e}");
+                self.menu_state.status_toast = Some(format!("❌ Mod 加载错误: {e}"));
+                return;
+            }
+        }
+        if let Ok(atl) =
+            SpriteAtlas::build_or_load_with_mods(&self.assets_dir, &self.registry.mod_asset_roots)
+        {
+            self.atlas = atl;
+            self.rebuild_renderer_if_ready();
+        }
+        self.audio
+            .reload_from_dirs(&self.assets_dir, &self.registry.mod_asset_roots);
+        self.menu_state.refresh_mods();
+        self.menu_state.status_toast = Some(format!(
+            "✅ 已重载 {} 单位 | {} 资源 | {} 自定义面板 | {} 脚本",
+            self.registry.len(),
+            self.registry.resources.len(),
+            self.registry.ui_panels.len(),
+            self.registry.scripts.len()
+        ));
+        self.audio.play_ui(SfxKind::OrderAck);
     }
 
     fn is_action_key_down(&self, name: &str) -> bool {
@@ -1348,9 +1442,15 @@ impl IronfrontApp {
             return;
         }
         if code == KeyCode::Escape {
-            if self.placing_building.is_some() || self.attack_move_armed {
+            if self.placing_building.is_some()
+                || self.attack_move_armed
+                || self.armed_ability.is_some()
+                || self.armed_mod_ui_action.is_some()
+            {
                 self.placing_building = None;
                 self.attack_move_armed = false;
+                self.armed_ability = None;
+                self.armed_mod_ui_action = None;
             } else if self.menu_state.sub_panel != MenuSubPanel::None {
                 self.menu_state.sub_panel = MenuSubPanel::None;
             } else {

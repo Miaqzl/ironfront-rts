@@ -815,6 +815,8 @@ impl BotController for ExternalProcessBot {
                     | SimCommand::QueueProduction { faction, .. }
                     | SimCommand::CancelProduction { faction, .. }
                     | SimCommand::SellBuilding { faction, .. }
+                    | SimCommand::CastAbility { faction, .. }
+                    | SimCommand::ModUiAction { faction, .. }
                     | SimCommand::SetRallyPoint { faction, .. } => *faction == obs.faction,
                 };
                 if allowed {

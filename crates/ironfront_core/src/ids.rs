@@ -22,6 +22,9 @@ impl UnitId {
 /// Maximum supported factions in a match (supports up to 5v5 or 10-player FFA!).
 pub const MAX_FACTIONS: usize = 10;
 
+/// Maximum custom economy resources supported simultaneously (slot 0 is always `credits`).
+pub const MAX_RESOURCES: usize = 8;
+
 /// Faction / Team identifier (0..10 active factions, 255 = Neutral).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct FactionId(pub u8);

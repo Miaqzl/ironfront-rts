@@ -1,0 +1,6 @@
+id = "tactical_command_demo"
+name = "战术支援与电力指挥 (V1.0 沙盒示范 Mod)"
+version = "1.0.0"
+author = "Ironfront Official"
+description = "官方全功能沙盒示范模组：新增电力与战术点数双资源、主战坦克紧急超频主动技能、顶部自定义战术空袭/空投支援面板，以及 Rhai 实时事件脚本。"
+load_order = 10

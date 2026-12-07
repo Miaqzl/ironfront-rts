@@ -13,44 +13,48 @@ use std::path::PathBuf;
 
 use egui::{Color32, Stroke};
 use ironfront_core::{FactionId, MapGenConfig, StartingForcePreset, MAX_FACTIONS};
+use ironfront_data::{discover_mods, DiscoveredMod, UiThemeConfig};
 use ironfront_sim::{
     discover_external_bots, list_replays, list_saves, BotProfile, DiscoveredBot, SavedEntryMeta,
 };
 
-/// Apply Ironfront's cohesive Modern Military Command Console theme
-/// (matte olive-gunmetal armor plating, crisp 1px riveted steel borders, sharp 1px corners, military amber/emerald accents).
-pub fn apply_military_theme(ctx: &egui::Context) {
+/// Apply Ironfront's data-driven Military Command Console theme (`assets/ui/theme.toml` + Mod overlays!).
+pub fn apply_military_theme(ctx: &egui::Context, theme: &UiThemeConfig) {
     let mut style = (*ctx.style()).clone();
     let v = &mut style.visuals;
+    let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+    let rgba = |c: [u8; 3], a: u8| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], a);
+    let r = egui::Rounding::same(theme.rounding.clamp(0.0, 8.0));
+
     v.dark_mode = true;
-    v.panel_fill = Color32::from_rgba_unmultiplied(20, 24, 20, 242);
-    v.window_fill = Color32::from_rgba_unmultiplied(22, 26, 21, 244);
-    v.window_stroke = Stroke::new(1.5_f32, Color32::from_rgb(76, 86, 70));
-    v.window_rounding = egui::Rounding::same(1.0);
+    v.panel_fill = rgba(theme.panel_bg, 242);
+    v.window_fill = rgba(theme.panel_bg, 244);
+    v.window_stroke = Stroke::new(1.5_f32, rgb(theme.border));
+    v.window_rounding = r;
     v.window_shadow = egui::epaint::Shadow {
         offset: egui::vec2(2.0, 3.0),
         blur: 6.0,
         spread: 0.0,
         color: Color32::from_rgba_unmultiplied(0, 0, 0, 150),
     };
-    v.widgets.noninteractive.bg_fill = Color32::from_rgb(26, 31, 25);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(56, 64, 52));
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(214, 220, 206));
-    v.widgets.noninteractive.rounding = egui::Rounding::same(1.0);
-    v.widgets.inactive.bg_fill = Color32::from_rgb(33, 39, 31);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(28, 33, 27);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(74, 84, 68));
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(218, 224, 210));
-    v.widgets.inactive.rounding = egui::Rounding::same(1.0);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(48, 57, 43);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, Color32::from_rgb(228, 178, 62));
+    v.widgets.noninteractive.bg_fill = rgb(theme.header_bg);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, rgb(theme.border));
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, rgb(theme.text));
+    v.widgets.noninteractive.rounding = r;
+    v.widgets.inactive.bg_fill = rgb(theme.card_bg);
+    v.widgets.inactive.weak_bg_fill = rgb(theme.panel_bg);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, rgb(theme.border));
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, rgb(theme.text));
+    v.widgets.inactive.rounding = r;
+    v.widgets.hovered.bg_fill = rgb(theme.card_hover);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, rgb(theme.accent_warning));
     v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(245, 248, 238));
-    v.widgets.hovered.rounding = egui::Rounding::same(1.0);
-    v.widgets.active.bg_fill = Color32::from_rgb(60, 72, 52);
-    v.widgets.active.bg_stroke = Stroke::new(1.4_f32, Color32::from_rgb(250, 202, 78));
-    v.widgets.active.rounding = egui::Rounding::same(1.0);
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(64, 118, 62, 225);
-    v.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(148, 232, 134));
+    v.widgets.hovered.rounding = r;
+    v.widgets.active.bg_fill = rgb(theme.card_hover);
+    v.widgets.active.bg_stroke = Stroke::new(1.4_f32, rgb(theme.accent_warning));
+    v.widgets.active.rounding = r;
+    v.selection.bg_fill = rgba(theme.accent_primary, 75);
+    v.selection.stroke = Stroke::new(1.0_f32, rgb(theme.accent_primary));
     ctx.set_style(style);
 }
 
@@ -136,6 +140,7 @@ pub struct MenuState {
     pub editing_resource_nodes: bool,
     pub preview_resource_nodes: Vec<[f32; 2]>,
     pub discovered_bots: Vec<DiscoveredBot>,
+    pub discovered_mods: Vec<DiscoveredMod>,
     pub skirmish_credits: f32,
     pub economy_multiplier: f32,
     pub shared_ally_vision: bool,
@@ -174,6 +179,7 @@ impl Default for MenuState {
             editing_resource_nodes: false,
             preview_resource_nodes: Vec::new(),
             discovered_bots,
+            discovered_mods: discover_mods(std::path::Path::new("mods")),
             skirmish_credits: 2500.0,
             economy_multiplier: 1.0,
             shared_ally_vision: true,
@@ -213,6 +219,9 @@ impl Default for MenuState {
 }
 
 impl MenuState {
+    pub fn refresh_mods(&mut self) {
+        self.discovered_mods = discover_mods(std::path::Path::new("mods"));
+    }
     pub fn refresh_saves_and_replays(&mut self) {
         self.saved_games = list_saves(std::path::Path::new("saves"));
         self.saved_replays = list_replays(std::path::Path::new("replays"));

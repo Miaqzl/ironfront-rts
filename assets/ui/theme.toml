@@ -1,0 +1,14 @@
+# Ironfront RTS — Official Modern Military Console UI Theme
+# Any Mod can override `ui/theme.toml` to completely reskin the HUD & menus!
+
+panel_bg = [18, 22, 18]
+header_bg = [13, 16, 13]
+border = [76, 88, 70]
+card_bg = [29, 35, 27]
+card_hover = [44, 53, 39]
+text = [220, 226, 212]
+muted_text = [154, 166, 146]
+accent_primary = [98, 242, 118]
+accent_warning = [242, 194, 68]
+accent_danger = [242, 86, 74]
+rounding = 1.0

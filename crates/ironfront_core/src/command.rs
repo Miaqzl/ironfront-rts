@@ -326,6 +326,22 @@ pub enum SimCommand {
         factory: UnitId,
         target: Vec2,
     },
+    /// Cast a data-driven or scripted active unit ability (`[[abilities]]` in unit TOML).
+    CastAbility {
+        faction: FactionId,
+        units: Vec<UnitId>,
+        ability_id: String,
+        #[serde(default)]
+        target_pos: Option<Vec2>,
+    },
+    /// Deterministic Mod UI action triggered by clicking a custom button in a Mod panel (`ui/panels/*.toml`).
+    ModUiAction {
+        faction: FactionId,
+        panel_id: String,
+        action_id: String,
+        #[serde(default)]
+        target_pos: Option<Vec2>,
+    },
     SpawnStressArmy {
         faction: FactionId,
         center: Vec2,

@@ -32,6 +32,7 @@ egui = "0.30"
 egui-wgpu = "0.30"
 egui-winit = "0.30"
 rodio = { version = "0.20", default-features = false, features = ["wav", "vorbis", "mp3"] }
+rhai = { version = "1.21", features = ["sync"] }
 
 ironfront_core = { path = "crates/ironfront_core" }
 ironfront_data = { path = "crates/ironfront_data" }

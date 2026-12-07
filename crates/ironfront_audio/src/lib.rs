@@ -81,30 +81,44 @@ impl AudioEngine {
 
     /// Scan `assets/audio/` for standard clips AND any arbitrary custom `.wav`/`.ogg`/`.mp3` files.
     pub fn reload_from_dir(&mut self, assets_dir: &Path) {
+        self.reload_from_dirs(assets_dir, &[]);
+    }
+
+    /// Layered multi-mod audio reload: scans base `assets/audio/` followed by each enabled mod's `audio/` folder.
+    pub fn reload_from_dirs(&mut self, assets_dir: &Path, mod_roots: &[PathBuf]) {
         let audio_dir = assets_dir.join("audio");
         let _ = fs::create_dir_all(&audio_dir);
         self.named_clips.clear();
         self.named_last_played.clear();
 
-        if let Ok(entries) = fs::read_dir(&audio_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let ext = path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if !matches!(ext.as_str(), "wav" | "ogg" | "mp3") {
-                    continue;
-                }
-                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                if let Ok(bytes) = fs::read(&path) {
-                    self.named_clips.insert(stem.to_string(), Arc::from(bytes));
+        let mut scan_dirs = vec![audio_dir.clone()];
+        for mroot in mod_roots {
+            let ma = mroot.join("audio");
+            if ma.exists() {
+                scan_dirs.push(ma);
+            }
+        }
+        for dir in &scan_dirs {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let ext = path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !matches!(ext.as_str(), "wav" | "ogg" | "mp3") {
+                        continue;
+                    }
+                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    if let Ok(bytes) = fs::read(&path) {
+                        self.named_clips.insert(stem.to_string(), Arc::from(bytes));
+                    }
                 }
             }
         }

@@ -306,3 +306,117 @@ fn verify_modder_detail_engine_and_grid_snap() {
         "SellBuilding must refund 75% building cost + 100% remaining queued units"
     );
 }
+
+#[test]
+fn verify_v1_full_mod_sandbox_and_rhai_scripting() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let demo_mod_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/tactical_command_demo");
+    let raw_manifest = std::fs::read_to_string(demo_mod_dir.join("mod.toml")).expect("read demo mod.toml");
+    let manifest: ironfront_data::ModManifest = toml::from_str(&raw_manifest).expect("parse mod.toml");
+
+    // 1. Layered overlay load: base assets + partial Mod patches!
+    let registry = DataRegistry::load_with_mod_roots(&assets_dir, &[(manifest, demo_mod_dir)])
+        .expect("load layered mod registry");
+
+    // Verify partial rules.toml merge preserved untouched fields while overriding patched fields
+    assert!((registry.rules.economy.sell_refund_ratio - 0.80).abs() < 0.001);
+    assert!((registry.rules.veterancy.xp_per_kill_cost_ratio - 0.35).abs() < 0.001);
+    assert!((registry.rules.combat.armor_mitigation_factor - 8.0).abs() < 0.001);
+
+    // Verify custom resources (`credits`, `power`, `command_pts`), declarative UI panel & Rhai script loaded
+    assert!(registry.resource_index("credits").is_some());
+    assert!(registry.resource_index("power").is_some());
+    let cp_slot = registry.resource_index("command_pts").expect("command_pts resource");
+    assert!(registry.ui_panels.iter().any(|p| p.id == "tactical_support"));
+    assert!(!registry.scripts.is_empty());
+
+    // Verify partial unit patch preserved MBT stats while appending `tank_overdrive` ability
+    let mbt_id = registry.find_id("main_battle_tank").expect("main_battle_tank");
+    let mbt_def = registry.get(mbt_id);
+    assert!(mbt_def.max_hp >= 500.0 && !mbt_def.weapons.is_empty());
+    assert!(mbt_def.abilities.iter().any(|a| a.id == "tank_overdrive"));
+
+    // 2. Boot SimWorld with Mod runtime & run tick 1 -> `on_match_start` Rhai hook must execute!
+    let mut world = SimWorld::new(100, 100, 123);
+    world.setup_default_skirmish(&registry);
+    assert!((world.resource_amount(FactionId::PLAYER, cp_slot) - 2.0).abs() < 0.01);
+    world.step(&registry, 1.0 / 30.0);
+    assert!(
+        world
+            .mod_ui
+            .get_text("tactical_support", "supply_status", "")
+            .contains("卫星在线"),
+        "Expected Rhai on_match_start() to update declarative Mod UI text"
+    );
+
+    // 3. Test Active Ability (`tank_overdrive` buff + $60 spend + cooldown!)
+    let tank = world.units.spawn(
+        mbt_id,
+        &registry,
+        FactionId::PLAYER,
+        world.map.spawn_points[0] + Vec2::new(64.0, 0.0),
+        0.0,
+    );
+    let credits_pre_ab = world.credits(FactionId::PLAYER);
+    world.apply_commands(
+        &[SimCommand::CastAbility {
+            faction: FactionId::PLAYER,
+            units: vec![tank],
+            ability_id: "tank_overdrive".to_string(),
+            target_pos: None,
+        }],
+        &registry,
+    );
+    let tidx = tank.index as usize;
+    assert!((world.credits(FactionId::PLAYER) - (credits_pre_ab - 60.0)).abs() < 0.05);
+    assert!((world.units.buff_speed_mult[tidx] - 1.45).abs() < 0.01);
+    assert!(world.units.ability_cd[tidx] > 10.0);
+
+    // 4. Test Mod Custom UI Button (`call_tank_drop` -> spawns 2 tanks & spends $650 + 1 CP!)
+    let mbts_before = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == mbt_id && world.units.faction[i] == FactionId::PLAYER)
+        .count();
+    world.apply_commands(
+        &[SimCommand::ModUiAction {
+            faction: FactionId::PLAYER,
+            panel_id: "tactical_support".to_string(),
+            action_id: "call_tank_drop".to_string(),
+            target_pos: None,
+        }],
+        &registry,
+    );
+    let mbts_after = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == mbt_id && world.units.faction[i] == FactionId::PLAYER)
+        .count();
+    assert_eq!(mbts_after, mbts_before + 2, "Rhai on_ui_action(call_tank_drop) must drop 2 MBTs");
+    assert!((world.resource_amount(FactionId::PLAYER, cp_slot) - 1.0).abs() < 0.05);
+
+    // 5. Test Point-Targeted Mod UI Airstrike (`call_airstrike` -> damages enemy + spawns explosions!)
+    let enemy_pos = world.map.spawn_points[1];
+    let enemy_tank = world.units.spawn(mbt_id, &registry, FactionId::ENEMY, enemy_pos, 0.0);
+    let hp_before = world.units.hp[enemy_tank.index as usize];
+    world.vfx_events.clear();
+    world.apply_commands(
+        &[SimCommand::ModUiAction {
+            faction: FactionId::PLAYER,
+            panel_id: "tactical_support".to_string(),
+            action_id: "call_airstrike".to_string(),
+            target_pos: Some(enemy_pos),
+        }],
+        &registry,
+    );
+    let exp_cnt = world
+        .vfx_events
+        .iter()
+        .filter(|e| matches!(e, ironfront_sim::VfxEvent::Explosion { .. }))
+        .count();
+    assert!(
+        exp_cnt >= 5,
+        "Airstrike script should emit at least 5 pixel-art explosions (got {exp_cnt})"
+    );
+    assert!(
+        !world.units.alive[enemy_tank.index as usize]
+            || world.units.hp[enemy_tank.index as usize] < hp_before,
+        "Airstrike script must damage or destroy enemy units in blast zone"
+    );
+}

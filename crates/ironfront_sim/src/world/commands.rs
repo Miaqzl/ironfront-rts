@@ -1,7 +1,9 @@
 use glam::Vec2;
 use ironfront_core::{MovementDomain, SimCommand, UnitId};
-use ironfront_data::DataRegistry;
+use ironfront_data::{DataRegistry, ResourceKind};
+use rhai::Dynamic;
 
+use crate::events::VfxEvent;
 use crate::map::TILE_SIZE;
 
 use super::{OrderKind, SimWorld};
@@ -155,8 +157,7 @@ impl SimWorld {
                     pos,
                 } => {
                     let def = registry.get(*def_id);
-                    let fidx = faction.0 as usize;
-                    if fidx < self.faction_credits.len() && self.faction_credits[fidx] >= def.cost {
+                    if self.can_afford_unit(*faction, def, registry) {
                         // Unified sim-side grid snapping + footprint overlap check (prevents Bot building stacking!)
                         let fp = def.effective_footprint_tiles(TILE_SIZE);
                         let sx = if fp[0] % 2 == 1 {
@@ -198,9 +199,11 @@ impl SimWorld {
                         if overlaps_building {
                             continue;
                         }
-                        self.faction_credits[fidx] -= def.cost;
-                        self.faction_stats[fidx].credits_spent += def.cost as f64;
-                        self.faction_stats[fidx].buildings_built += 1;
+                        self.spend_for_unit(*faction, def, registry);
+                        let fidx = faction.0 as usize;
+                        if fidx < self.faction_stats.len() {
+                            self.faction_stats[fidx].buildings_built += 1;
+                        }
                         self.units
                             .spawn_with_completion(*def_id, registry, *faction, valid_pos, 0.0, 0.05);
                         for &buid in builders {
@@ -240,13 +243,9 @@ impl SimWorld {
                             && self.units.build_completion[idx] >= 0.99
                         {
                             let def = registry.get(*def_id);
-                            let fidx = owner.0 as usize;
                             for _ in 0..*count {
-                                if fidx < self.faction_credits.len()
-                                    && self.faction_credits[fidx] >= def.cost
-                                {
-                                    self.faction_credits[fidx] -= def.cost;
-                                    self.faction_stats[fidx].credits_spent += def.cost as f64;
+                                if self.can_afford_unit(owner, def, registry) {
+                                    self.spend_for_unit(owner, def, registry);
                                     self.units.build_queue[idx].push_back(*def_id);
                                 }
                             }
@@ -272,10 +271,13 @@ impl SimWorld {
                                 }
                                 let def = registry.get(*def_id);
                                 let fidx = owner.0 as usize;
+                                let refund_ratio =
+                                    registry.rules.economy.cancel_queue_refund_ratio.clamp(0.0, 1.0);
                                 if fidx < self.faction_credits.len() {
-                                    self.faction_credits[fidx] += def.cost;
+                                    let refund = def.cost * refund_ratio;
+                                    self.add_resource(owner, 0, refund);
                                     self.faction_stats[fidx].credits_spent =
-                                        (self.faction_stats[fidx].credits_spent - def.cost as f64)
+                                        (self.faction_stats[fidx].credits_spent - refund as f64)
                                             .max(0.0);
                                 }
                             }
@@ -296,11 +298,15 @@ impl SimWorld {
                             // Refund any queued units on this factory 100%, plus 75% of building cost (100% if just started blueprint!)
                             if fidx < self.faction_credits.len() {
                                 while let Some(qdef_id) = self.units.build_queue[idx].pop_front() {
-                                    self.faction_credits[fidx] += registry.get(qdef_id).cost;
+                                    self.add_resource(owner, 0, registry.get(qdef_id).cost);
                                 }
-                                let refund_rate = if comp < 0.15 { 1.0 } else { 0.75 };
+                                let refund_rate = if comp < 0.15 {
+                                    registry.rules.economy.blueprint_refund_ratio.clamp(0.0, 1.0)
+                                } else {
+                                    registry.rules.economy.sell_refund_ratio.clamp(0.0, 1.0)
+                                };
                                 let refund = def.cost * refund_rate;
-                                self.faction_credits[fidx] += refund;
+                                self.add_resource(owner, 0, refund);
                             }
                             let bpos = self.units.pos[idx];
                             self.units.despawn(idx);
@@ -327,6 +333,134 @@ impl SimWorld {
                             self.units.rally_point[idx] = *target;
                         }
                     }
+                }
+                SimCommand::CastAbility {
+                    faction,
+                    units,
+                    ability_id,
+                    target_pos,
+                } => {
+                    let mut script_casts: Vec<(Vec2, String)> = Vec::new();
+                    for &uid in units {
+                        let Some(idx) = self.units.resolve(uid) else {
+                            continue;
+                        };
+                        let owner = self.units.faction[idx];
+                        if !self.can_control(*faction, owner)
+                            || self.units.build_completion[idx] < 0.99
+                        {
+                            continue;
+                        }
+                        if idx < self.units.ability_cd.len() && self.units.ability_cd[idx] > 0.01 {
+                            continue;
+                        }
+                        let def = registry.get(self.units.def_id[idx]);
+                        let Some(ab) = def.abilities.iter().find(|a| a.id == *ability_id).cloned()
+                        else {
+                            continue;
+                        };
+                        // Check & spend all ability resource costs
+                        let mut can_pay = true;
+                        for (rid, &amt) in &ab.resource_costs {
+                            if let Some(slot) = registry.resource_index(rid) {
+                                if registry.resources[slot].kind == ResourceKind::Stockpile
+                                    && self.resource_amount(owner, slot) < amt
+                                {
+                                    can_pay = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if !can_pay {
+                            continue;
+                        }
+                        for (rid, &amt) in &ab.resource_costs {
+                            if let Some(slot) = registry.resource_index(rid) {
+                                if registry.resources[slot].kind == ResourceKind::Stockpile {
+                                    self.add_resource(owner, slot, -amt);
+                                }
+                            }
+                        }
+                        if idx < self.units.ability_cd.len() {
+                            self.units.ability_cd[idx] = ab.cooldown.max(0.5);
+                            if ab.buff_duration > 0.0 {
+                                self.units.buff_timer[idx] = ab.buff_duration;
+                                self.units.buff_speed_mult[idx] = ab.buff_speed_mult;
+                                self.units.buff_fire_rate_mult[idx] = ab.buff_fire_rate_mult;
+                                self.units.buff_armor_bonus[idx] = ab.buff_armor_bonus;
+                            }
+                        }
+                        if ab.heal_amount > 0.0 {
+                            let max_hp = self.units.effective_max_hp(idx, def);
+                            self.units.hp[idx] = (self.units.hp[idx] + ab.heal_amount).min(max_hp);
+                        }
+                        let cast_pos = target_pos.unwrap_or(self.units.pos[idx]);
+                        if ab.area_damage > 0.0 && ab.area_radius > 1.0 {
+                            self.deal_script_area_damage(
+                                owner,
+                                cast_pos,
+                                ab.area_radius,
+                                ab.area_damage,
+                                ab.area_armor_pen,
+                                registry,
+                            );
+                            if self.vfx_events.len() < 7800 {
+                                self.vfx_events.push(VfxEvent::Explosion {
+                                    pos: cast_pos,
+                                    radius: ab.area_radius * 0.65,
+                                    on_water: self.map.terrain_at_world(cast_pos).is_water(),
+                                });
+                            }
+                        }
+                        if let Some(ref target_def_name) = ab.transform_to {
+                            if let Some(new_def_id) = registry.find_id(target_def_name) {
+                                let old_frac = (self.units.hp[idx]
+                                    / self.units.effective_max_hp(idx, def).max(1.0))
+                                .clamp(0.1, 1.0);
+                                let new_def = registry.get(new_def_id);
+                                self.units.def_id[idx] = new_def_id;
+                                self.units.hp[idx] =
+                                    self.units.effective_max_hp(idx, new_def) * old_frac;
+                            }
+                        }
+                        if ab.trigger_script || self.script_engine.has_scripts() {
+                            script_casts.push((cast_pos, ab.id));
+                        }
+                    }
+                    for (cpos, aid) in script_casts {
+                        self.dispatch_script_hook(
+                            "on_ability_cast",
+                            vec![
+                                Dynamic::from(faction.0 as i64),
+                                Dynamic::from(aid),
+                                Dynamic::from(cpos.x as f64),
+                                Dynamic::from(cpos.y as f64),
+                            ],
+                            registry,
+                        );
+                    }
+                }
+                SimCommand::ModUiAction {
+                    faction,
+                    panel_id,
+                    action_id,
+                    target_pos,
+                } => {
+                    let tp = target_pos.unwrap_or_else(|| {
+                        let f = (faction.0 as usize).min(self.map.spawn_points.len() - 1);
+                        self.map.spawn_points[f]
+                    });
+                    self.dispatch_script_hook(
+                        "on_ui_action",
+                        vec![
+                            Dynamic::from(faction.0 as i64),
+                            Dynamic::from(panel_id.clone()),
+                            Dynamic::from(action_id.clone()),
+                            Dynamic::from(tp.x as f64),
+                            Dynamic::from(tp.y as f64),
+                        ],
+                        registry,
+                    );
                 }
                 SimCommand::SpawnStressArmy {
                     faction,

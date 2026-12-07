@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::{ImageBuffer, Rgba};
 use rustc_hash::FxHashMap;
@@ -35,6 +35,12 @@ impl SpriteAtlas {
     /// Any PNG placed in `assets/sprites/custom/<sprite_key>.png` overrides the built-in sprite
     /// at its full native resolution without downscaling!
     pub fn build_or_load(assets_dir: &Path) -> Result<Self, String> {
+        Self::build_or_load_with_mods(assets_dir, &[])
+    }
+
+    /// Layered multi-mod atlas builder: loads base sprites + `assets/sprites/custom/` + every enabled mod's
+    /// `sprites/` & `sprites/custom/` directories in load order (later mods cleanly override earlier sprites!).
+    pub fn build_or_load_with_mods(assets_dir: &Path, mod_roots: &[PathBuf]) -> Result<Self, String> {
         let sprites_dir = assets_dir.join("sprites");
         let custom_dir = sprites_dir.join("custom");
         fs::create_dir_all(&custom_dir).map_err(|e| format!("Failed creating sprites dir: {e}"))?;
@@ -150,22 +156,44 @@ impl SpriteAtlas {
             });
         }
 
-        // Also ingest any extra modder PNGs in `assets/sprites/custom/*.png`
-        if let Ok(entries) = fs::read_dir(&custom_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("png") {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        if !seen.contains_key(stem) {
-                            if let Ok(img) = image::open(&path) {
-                                let rgba_img = img.to_rgba8();
-                                let (w, h) = rgba_img.dimensions();
-                                raw_sprites.push(RawSprite {
-                                    key: stem.to_string(),
-                                    width: w as usize,
-                                    height: h as usize,
-                                    rgba: rgba_img.into_raw(),
-                                });
+        // Also ingest any extra PNGs in `assets/sprites/custom/*.png` and enabled mod `sprites/` folders (last wins!)
+        let mut sprite_dirs: Vec<PathBuf> = vec![custom_dir.clone()];
+        for mroot in mod_roots {
+            let ms = mroot.join("sprites");
+            if ms.exists() {
+                sprite_dirs.push(ms.clone());
+                let mc = ms.join("custom");
+                if mc.exists() {
+                    sprite_dirs.push(mc);
+                }
+            }
+        }
+        for (dir_idx, sdir) in sprite_dirs.iter().enumerate() {
+            let is_mod_layer = dir_idx > 0;
+            if let Ok(entries) = fs::read_dir(sdir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|s| s.to_str()) == Some("png") {
+                        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                            if is_mod_layer || !seen.contains_key(stem) {
+                                if let Ok(img) = image::open(&path) {
+                                    let rgba_img = img.to_rgba8();
+                                    let (w, h) = rgba_img.dimensions();
+                                    let raw = RawSprite {
+                                        key: stem.to_string(),
+                                        width: w as usize,
+                                        height: h as usize,
+                                        rgba: rgba_img.into_raw(),
+                                    };
+                                    if let Some(existing) =
+                                        raw_sprites.iter_mut().find(|s| s.key == stem)
+                                    {
+                                        *existing = raw;
+                                    } else {
+                                        seen.insert(stem.to_string(), true);
+                                        raw_sprites.push(raw);
+                                    }
+                                }
                             }
                         }
                     }

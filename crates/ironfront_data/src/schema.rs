@@ -1,7 +1,9 @@
 use ironfront_core::{LayerId, MovementDomain, UnitBranch};
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::effects::{AttachmentDef, EmitterDef};
+use crate::modding::AbilityDef;
 
 /// Armor classes for tactical rock-paper-scissors & armor penetration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -363,6 +365,19 @@ pub struct UnitDef {
     /// Data-driven mechanical & lighting attachments (spinning radar dishes, blinking wingtip lights!).
     #[serde(default)]
     pub attachments: Vec<AttachmentDef>,
+
+    /// Optional extra custom resource costs (e.g. `{ oil = 50.0, pop = 2.0 }`).
+    #[serde(default)]
+    pub extra_costs: FxHashMap<String, f32>,
+    /// Optional custom resource production/capacity (e.g. `{ power = 40.0, pop = 10.0 }`).
+    #[serde(default)]
+    pub resource_production: FxHashMap<String, f32>,
+    /// Optional custom resource upkeep/consumption (e.g. `{ power = 15.0 }`).
+    #[serde(default)]
+    pub resource_upkeep: FxHashMap<String, f32>,
+    /// Data-driven or script-hooked active abilities shown on the unit command panel!
+    #[serde(default)]
+    pub abilities: Vec<AbilityDef>,
 
     // Weapons
     #[serde(default)]

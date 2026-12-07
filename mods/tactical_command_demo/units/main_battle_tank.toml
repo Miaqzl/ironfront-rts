@@ -1,0 +1,17 @@
+# 局部补丁：只给官方主战坦克追加一个主动技能，完全不破坏原版其它属性！
+id = "main_battle_tank"
+
+[[abilities]]
+id = "tank_overdrive"
+display_name = "紧急超频推进"
+description = "6 秒内移速 +45%、射速 +35%、装甲 +6（消耗 $60）"
+target_mode = "instant"
+cooldown = 16.0
+buff_duration = 6.0
+buff_speed_mult = 1.45
+buff_fire_rate_mult = 1.35
+buff_armor_bonus = 6.0
+trigger_script = true
+
+[abilities.resource_costs]
+credits = 60.0
