@@ -8,9 +8,9 @@ use ironfront_data::DataRegistry;
 use serde::{Deserialize, Serialize};
 
 use crate::bot_api::{BotController, BotProfile};
-use crate::flowfield::FlowFieldCache;
 use crate::fog::FogGrid;
 use crate::map::GameMap;
+use crate::nav::{FlowFieldCache, NavOccupancy};
 use crate::report::MatchTelemetry;
 use crate::script::{ModScriptEngine, ModUiRuntime, ScriptSaveState};
 use crate::spatial::SpatialHashGrid;
@@ -248,6 +248,15 @@ impl SimWorld {
         if save.units.buff_armor_bonus.len() < ulen {
             save.units.buff_armor_bonus.resize(ulen, 0.0);
         }
+        if save.units.move_flow_goal.len() < ulen {
+            save.units.move_flow_goal = save.units.move_target.clone();
+        }
+        if save.units.stuck_timer.len() < ulen {
+            save.units.stuck_timer.resize(ulen, 0.0);
+        }
+        if save.units.stuck_anchor.len() < ulen {
+            save.units.stuck_anchor = save.units.pos.clone();
+        }
         let ww = save.map.world_width();
         let wh = save.map.world_height();
         let bots: [Option<Box<dyn BotController>>; MAX_FACTIONS] = std::array::from_fn(|_| None);
@@ -272,7 +281,9 @@ impl SimWorld {
             script_engine.started = save.script_state.started;
         }
 
-        Self {
+        let map_w = save.map.width;
+        let map_h = save.map.height;
+        let mut world = Self {
             tick: save.tick,
             map: save.map,
             fog: save.fog,
@@ -283,7 +294,9 @@ impl SimWorld {
             last_attack_alert_tick: [0; MAX_FACTIONS],
             unit_grid: SpatialHashGrid::new(ww, wh, 64.0),
             proj_grid: SpatialHashGrid::new(ww, wh, 64.0),
-            flow_fields: FlowFieldCache::new(32),
+            nav_occ: NavOccupancy::new(map_w, map_h),
+            nav_dirty: true,
+            flow_fields: FlowFieldCache::new(96),
             faction_credits: save.faction_credits,
             faction_income: save.faction_income,
             faction_resources,
@@ -313,7 +326,12 @@ impl SimWorld {
             decisions_scratch: Vec::with_capacity(16_384),
             shield_auras_scratch: Vec::with_capacity(128),
             bot_cmd_scratch: Vec::with_capacity(64),
+        };
+        if let Some(reg) = registry {
+            world.nav_occ.rebuild(&world.map, &world.units, reg);
+            world.nav_dirty = false;
         }
+        world
     }
 
     pub fn to_replay_file(&self, name: impl Into<String>) -> ReplayFile {

@@ -556,3 +556,126 @@ fn verify_mod_save_load_preserves_resources_ui_and_script_state() {
         "Restored Rhai timer must continue advancing from {prog_before} -> got {prog_after}"
     );
 }
+
+#[test]
+fn verify_v1_1_pathfinding_buildings_formations_and_arrival() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("Load data registry");
+    let mbt_id = registry.find_id("main_battle_tank").expect("main_battle_tank");
+    let arty_id = registry.find_id("rocket_artillery").expect("rocket_artillery");
+    let turret_id = registry.find_id("turret_autocannon").expect("turret_autocannon");
+
+    // Create flat open grass test arena so terrain never interferes with building-wall & formation assertions
+    let mut world = SimWorld::new(80, 80, 42);
+    world.map.tiles.fill(ironfront_core::TerrainType::Grass);
+    world.set_bot(FactionId::ENEMY, None);
+    world.faction_stats[0].active = true;
+
+    // 1. Building Wall Bypass: place a vertical wall of 5 turrets at x = 960, y = 768..1152
+    for row in 0..5 {
+        let wall_pos = Vec2::new(960.0, 800.0 + row as f32 * 64.0);
+        world.units.spawn(turret_id, &registry, FactionId::PLAYER, wall_pos, 0.0);
+    }
+    world.nav_dirty = true;
+
+    // Spawn MBT directly left of the building wall and order it straight across to the right side!
+    let start_pos = Vec2::new(760.0, 928.0);
+    let goal_pos = Vec2::new(1180.0, 928.0);
+    let scout = world.units.spawn(mbt_id, &registry, FactionId::PLAYER, start_pos, 0.0);
+    world.apply_commands(
+        &[SimCommand::Move {
+            faction: FactionId::PLAYER,
+            units: vec![scout],
+            target: goal_pos,
+            attack_move: false,
+        }],
+        &registry,
+    );
+    // Verify dynamic NavOccupancy blocked the wall tiles so LOS is FALSE and weighted FlowField routes around!
+    assert!(
+        !world.nav_occ.has_clear_los(
+            &world.map,
+            ironfront_core::MovementDomain::Land,
+            start_pos,
+            goal_pos,
+            15.0
+        ),
+        "Building wall must block direct LOS so unit routes around!"
+    );
+
+    for _ in 0..420 {
+        world.step(&registry, 1.0 / 30.0);
+    }
+    let final_pos = world.units.pos[scout.index as usize];
+    assert!(
+        final_pos.distance(goal_pos) < 55.0,
+        "Tank must successfully route AROUND building wall to goal (final_pos={final_pos:?}, dist={:.1})",
+        final_pos.distance(goal_pos)
+    );
+    assert_eq!(
+        world.units.order[scout.index as usize],
+        ironfront_sim::OrderKind::Idle,
+        "Tank must settle into Idle upon reaching goal"
+    );
+
+    // 2. Role-Sorted Formation + AttackMove Arrival + No-Clump Jitter Test:
+    // Spawn 6 MBTs + 6 Rocket Artillery at bottom-left, AttackMove all 12 to open plain at (1600, 1400)!
+    let mut squad = Vec::new();
+    let mut mbt_indices = Vec::new();
+    let mut arty_indices = Vec::new();
+    for i in 0..6 {
+        let u = world.units.spawn(
+            mbt_id,
+            &registry,
+            FactionId::PLAYER,
+            Vec2::new(1200.0 + (i % 3) as f32 * 36.0, 1400.0 + (i / 3) as f32 * 36.0),
+            0.0,
+        );
+        mbt_indices.push(u.index as usize);
+        squad.push(u);
+    }
+    for i in 0..6 {
+        let u = world.units.spawn(
+            arty_id,
+            &registry,
+            FactionId::PLAYER,
+            Vec2::new(1200.0 + (i % 3) as f32 * 36.0, 1480.0 + (i / 3) as f32 * 36.0),
+            0.0,
+        );
+        arty_indices.push(u.index as usize);
+        squad.push(u);
+    }
+    let form_target = Vec2::new(1680.0, 1440.0);
+    world.apply_commands(
+        &[SimCommand::Move {
+            faction: FactionId::PLAYER,
+            units: squad.clone(),
+            target: form_target,
+            attack_move: true,
+        }],
+        &registry,
+    );
+
+    // Verify front/rear tactical formation assignment: MBTs must have higher average X (closer to east front) than Artillery!
+    let avg_mbt_target_x: f32 =
+        mbt_indices.iter().map(|&i| world.units.move_target[i].x).sum::<f32>() / 6.0;
+    let avg_arty_target_x: f32 =
+        arty_indices.iter().map(|&i| world.units.move_target[i].x).sum::<f32>() / 6.0;
+    assert!(
+        avg_mbt_target_x > avg_arty_target_x + 15.0,
+        "Frontline MBTs (avg_x={avg_mbt_target_x:.1}) must be placed ahead of rear Rocket Artillery (avg_x={avg_arty_target_x:.1})"
+    );
+
+    for _ in 0..420 {
+        world.step(&registry, 1.0 / 30.0);
+    }
+    let idle_cnt = squad
+        .iter()
+        .filter(|u| world.units.order[u.index as usize] == ironfront_sim::OrderKind::Idle)
+        .count();
+    assert_eq!(
+        idle_cnt,
+        squad.len(),
+        "ALL 12 AttackMove formation units must cleanly settle into Idle without destination jitter! ({idle_cnt}/12 idle)"
+    );
+}

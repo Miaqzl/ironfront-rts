@@ -5,6 +5,7 @@ use rhai::Dynamic;
 
 use crate::events::VfxEvent;
 use crate::map::TILE_SIZE;
+use crate::nav::{compute_formation_slots, FormationUnitInput};
 
 use super::{OrderKind, SimWorld};
 
@@ -41,10 +42,16 @@ impl SimWorld {
                     target,
                     attack_move,
                 } => {
+                    if self.nav_dirty {
+                        self.nav_occ.rebuild(&self.map, &self.units, registry);
+                        self.nav_dirty = false;
+                    }
                     let goal_tile = self.map.world_to_tile(*target);
                     let mut used_land = false;
                     let mut used_sea = false;
                     let mut used_amphib = false;
+                    let mut movable = Vec::with_capacity(units.len());
+
                     for &uid in units {
                         if let Some(idx) = self.units.resolve(uid) {
                             if !self.can_control(*faction, self.units.faction[idx]) {
@@ -55,32 +62,63 @@ impl SimWorld {
                                 self.units.rally_point[idx] = *target;
                                 continue;
                             }
-                            self.units.order[idx] = if *attack_move {
-                                OrderKind::AttackMove
-                            } else {
-                                OrderKind::Move
-                            };
-                            self.units.move_target[idx] = *target;
-                            self.units.attack_target[idx] = UnitId::INVALID;
                             match def.domain {
                                 MovementDomain::Land => used_land = true,
                                 MovementDomain::Sea => used_sea = true,
                                 MovementDomain::Amphibious => used_amphib = true,
                                 _ => {}
                             }
+                            movable.push(FormationUnitInput {
+                                unit_idx: idx,
+                                pos: self.units.pos[idx],
+                                radius: def.radius,
+                                weapon_range: def.weapons.first().map_or(0.0, |w| w.range),
+                                max_hp: def.max_hp,
+                                domain: def.domain,
+                            });
                         }
                     }
+
+                    // Role-sorted tactical formation slots (tanks front, artillery rear) sharing ONE group flowfield!
+                    let slots = compute_formation_slots(&self.map, &self.nav_occ, &movable, *target);
+                    let ord = if *attack_move {
+                        OrderKind::AttackMove
+                    } else {
+                        OrderKind::Move
+                    };
+                    for (idx, personal_slot) in slots {
+                        self.units.order[idx] = ord;
+                        self.units.move_target[idx] = personal_slot;
+                        if idx < self.units.move_flow_goal.len() {
+                            self.units.move_flow_goal[idx] = *target;
+                            self.units.stuck_timer[idx] = 0.0;
+                            self.units.stuck_anchor[idx] = self.units.pos[idx];
+                        }
+                        self.units.attack_target[idx] = UnitId::INVALID;
+                    }
+
                     if used_land {
-                        self.flow_fields
-                            .ensure_field(&self.map, MovementDomain::Land, goal_tile, self.tick);
+                        self.flow_fields.ensure_field(
+                            &self.map,
+                            &self.nav_occ,
+                            MovementDomain::Land,
+                            goal_tile,
+                            self.tick,
+                        );
                     }
                     if used_sea {
-                        self.flow_fields
-                            .ensure_field(&self.map, MovementDomain::Sea, goal_tile, self.tick);
+                        self.flow_fields.ensure_field(
+                            &self.map,
+                            &self.nav_occ,
+                            MovementDomain::Sea,
+                            goal_tile,
+                            self.tick,
+                        );
                     }
                     if used_amphib {
                         self.flow_fields.ensure_field(
                             &self.map,
+                            &self.nav_occ,
                             MovementDomain::Amphibious,
                             goal_tile,
                             self.tick,
@@ -93,6 +131,10 @@ impl SimWorld {
                     target,
                     append,
                 } => {
+                    if self.nav_dirty {
+                        self.nav_occ.rebuild(&self.map, &self.units, registry);
+                        self.nav_dirty = false;
+                    }
                     let goal_tile = self.map.world_to_tile(*target);
                     let mut domains_used = [false; 3];
                     for &uid in units {
@@ -111,13 +153,24 @@ impl SimWorld {
                                     let orig = self.units.pos[idx];
                                     let orig_tile = self.map.world_to_tile(orig);
                                     if def.domain != MovementDomain::Air {
-                                        self.flow_fields.ensure_field(&self.map, def.domain, orig_tile, self.tick);
+                                        self.flow_fields.ensure_field(
+                                            &self.map,
+                                            &self.nav_occ,
+                                            def.domain,
+                                            orig_tile,
+                                            self.tick,
+                                        );
                                     }
                                     self.units.patrol_waypoints[idx].clear();
                                     self.units.patrol_waypoints[idx].push(orig);
                                     self.units.patrol_waypoints[idx].push(*target);
                                     self.units.patrol_cursor[idx] = 1;
                                     self.units.move_target[idx] = *target;
+                                    if idx < self.units.move_flow_goal.len() {
+                                        self.units.move_flow_goal[idx] = *target;
+                                        self.units.stuck_timer[idx] = 0.0;
+                                        self.units.stuck_anchor[idx] = orig;
+                                    }
                                     self.units.order[idx] = OrderKind::Patrol;
                                     self.units.attack_target[idx] = UnitId::INVALID;
                                 }
@@ -125,13 +178,31 @@ impl SimWorld {
                         }
                     }
                     if domains_used[0] {
-                        self.flow_fields.ensure_field(&self.map, MovementDomain::Land, goal_tile, self.tick);
+                        self.flow_fields.ensure_field(
+                            &self.map,
+                            &self.nav_occ,
+                            MovementDomain::Land,
+                            goal_tile,
+                            self.tick,
+                        );
                     }
                     if domains_used[1] {
-                        self.flow_fields.ensure_field(&self.map, MovementDomain::Sea, goal_tile, self.tick);
+                        self.flow_fields.ensure_field(
+                            &self.map,
+                            &self.nav_occ,
+                            MovementDomain::Sea,
+                            goal_tile,
+                            self.tick,
+                        );
                     }
                     if domains_used[2] {
-                        self.flow_fields.ensure_field(&self.map, MovementDomain::Amphibious, goal_tile, self.tick);
+                        self.flow_fields.ensure_field(
+                            &self.map,
+                            &self.nav_occ,
+                            MovementDomain::Amphibious,
+                            goal_tile,
+                            self.tick,
+                        );
                     }
                 }
                 SimCommand::HoldPosition { faction, units } => {
@@ -234,6 +305,7 @@ impl SimWorld {
                         );
                         self.units
                             .spawn_with_completion(*def_id, registry, *faction, valid_pos, 0.0, 0.05);
+                        self.nav_dirty = true;
                         for &buid in builders {
                             if let Some(bidx) = self.units.resolve(buid) {
                                 let bdef = registry.get(self.units.def_id[bidx]);
@@ -252,6 +324,9 @@ impl SimWorld {
                                             let stop_pt = valid_pos + dir * stand_off;
                                             self.units.order[bidx] = OrderKind::Move;
                                             self.units.move_target[bidx] = stop_pt;
+                                            if bidx < self.units.move_flow_goal.len() {
+                                                self.units.move_flow_goal[bidx] = stop_pt;
+                                            }
                                         }
                                     }
                                 }
@@ -338,6 +413,7 @@ impl SimWorld {
                             }
                             let bpos = self.units.pos[idx];
                             self.units.despawn(idx);
+                            self.nav_dirty = true;
                             if self.vfx_events.len() < 7800 {
                                 self.vfx_events.push(crate::events::VfxEvent::NamedEffect {
                                     pos: bpos,

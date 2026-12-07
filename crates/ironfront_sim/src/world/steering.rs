@@ -7,6 +7,7 @@ use ironfront_data::{BarrelFireMode, DataRegistry, MovementVfxKind, WeaponDef};
 use rayon::prelude::*;
 
 use crate::events::VfxEvent;
+use crate::nav::FlowRequest;
 
 use super::{OrderKind, SimWorld, UnitDecision, AIRBORNE_ALTITUDE_THRESHOLD};
 impl SimWorld {
@@ -16,6 +17,7 @@ impl SimWorld {
 
         let units = &self.units;
         let map = &self.map;
+        let nav_occ = &self.nav_occ;
         let grid = &self.unit_grid;
         let flow_fields = &self.flow_fields;
         let teams = self.faction_teams;
@@ -141,6 +143,7 @@ impl SimWorld {
                         patrol_flip: false,
                         unreachable: false,
                         wants_airborne: false,
+                        need_flow: None,
                     };
                     return;
                 }
@@ -149,6 +152,7 @@ impl SimWorld {
                 let mut arrived = false;
                 let mut patrol_flip = false;
                 let mut unreachable = false;
+                let mut need_flow: Option<FlowRequest> = None;
                 let order = units.order[idx];
                 let is_fixed_wing = def.domain == MovementDomain::Air && !def.vtol;
                 let wants_airborne = if is_fixed_wing {
@@ -158,6 +162,7 @@ impl SimWorld {
                         && (order != OrderKind::Idle || best_target.is_some())
                 };
 
+                let mut pursuing_enemy = false;
                 let goal_opt = match order {
                     OrderKind::HoldPosition => None,
                     OrderKind::Move => Some(units.move_target[idx]),
@@ -180,6 +185,7 @@ impl SimWorld {
                                     None
                                 }
                             } else {
+                                pursuing_enemy = true;
                                 Some(tpos)
                             }
                         } else {
@@ -190,6 +196,7 @@ impl SimWorld {
                         if let Some((_, tpos, d2)) = best_target {
                             let w_range = def.weapons.first().map_or(150.0, |w| w.range);
                             if d2 > (w_range * 0.85).powi(2) {
+                                pursuing_enemy = true;
                                 Some(tpos)
                             } else {
                                 None
@@ -201,50 +208,92 @@ impl SimWorld {
                     OrderKind::Idle => None,
                 };
 
+                let ct = map.world_to_tile(my_pos);
+                let in_building_tile = nav_occ.is_building_blocked(ct.0, ct.1);
+
                 if let Some(goal) = goal_opt {
                     let to_goal = goal - my_pos;
                     let dist = to_goal.length();
-                    if order == OrderKind::Patrol && dist < def.radius + 20.0 {
+                    let can_arrive = (order == OrderKind::Move
+                        || (order == OrderKind::AttackMove && !pursuing_enemy))
+                        && !is_fixed_wing;
+                    if order == OrderKind::Patrol && !pursuing_enemy && dist < def.radius + 20.0 {
                         patrol_flip = true;
-                    } else if dist < def.radius + 14.0 && order == OrderKind::Move && !is_fixed_wing
-                    {
+                    } else if can_arrive && dist < def.radius + 14.0 {
                         arrived = true;
                     } else if is_fixed_wing && dist < 85.0 && order == OrderKind::Move {
                         let radial = if dist > 1.0 { to_goal / dist } else { Vec2::X };
                         let tangent = Vec2::new(-radial.y, radial.x);
                         move_dir = (tangent + radial * 0.25).normalize();
                     } else if dist > 1.0 {
-                        let gt = map.world_to_tile(goal);
-                        let ct = map.world_to_tile(my_pos);
-                        // If BFS flow field proves NO connected path exists (e.g. across ocean/cliffs), cancel!
-                        if def.domain != MovementDomain::Air
-                            && flow_fields.is_unreachable(def.domain, gt, ct)
-                        {
-                            unreachable = true;
+                        if def.domain == MovementDomain::Air {
+                            move_dir = to_goal / dist;
                         } else {
-                            let sampled = if def.domain != MovementDomain::Air && dist > 40.0 {
-                                flow_fields.sample(def.domain, gt, ct)
-                            } else {
-                                None
-                            };
-                            let mut dir = match sampled {
-                                Some(v) if v.length_squared() > 0.01 => v,
-                                _ => to_goal / dist,
-                            };
-                            // Local obstacle avoidance fallback if immediate step ahead is blocked by water/cliff
-                            if def.domain != MovementDomain::Air
-                                && !map.is_passable_world(my_pos + dir * (def.radius + 20.0), def.domain)
+                            let flow_anchor = if !pursuing_enemy
+                                && matches!(order, OrderKind::Move | OrderKind::AttackMove)
+                                && dist > 96.0
+                                && idx < units.move_flow_goal.len()
                             {
-                                let base_a = dir.to_angle();
-                                for offset in [0.65f32, -0.65, 1.25, -1.25, 1.8, -1.8] {
-                                    let cand = angle_to_vec2(base_a + offset);
-                                    if map.is_passable_world(my_pos + cand * (def.radius + 20.0), def.domain) {
-                                        dir = cand;
-                                        break;
+                                units.move_flow_goal[idx]
+                            } else {
+                                goal
+                            };
+                            let gt = map.world_to_tile(flow_anchor);
+                            let flow_fresh = flow_fields.is_fresh(def.domain, gt, nav_occ.version);
+
+                            // Short-range unobstructed direct march: skip flowfield entirely (fast & crisp!).
+                            // When a fresh flowfield ALREADY exists at long range (>120px), sample it in O(1) directly!
+                            let direct_los = !in_building_tile
+                                && (dist <= 115.0 || (!flow_fresh && dist <= 280.0))
+                                && nav_occ.has_clear_los(map, def.domain, my_pos, goal, def.radius);
+
+                            if direct_los {
+                                move_dir = to_goal / dist;
+                            } else {
+                                if !flow_fresh && (!pursuing_enemy || dist > 200.0) {
+                                    need_flow = Some(FlowRequest {
+                                        domain: def.domain,
+                                        goal_x: gt.0 as u16,
+                                        goal_y: gt.1 as u16,
+                                    });
+                                }
+                                if flow_fields.is_unreachable(nav_occ, def.domain, gt, ct) {
+                                    unreachable = true;
+                                } else {
+                                    let sampled = flow_fields.sample_smooth(def.domain, gt, my_pos);
+                                    let mut dir = match sampled {
+                                        Some(v) if v.length_squared() > 0.01 => v,
+                                        _ => to_goal / dist,
+                                    };
+                                    // Local obstacle avoidance fallback (terrain + dynamic buildings!)
+                                    let probe = def.radius + 18.0;
+                                    if !nav_occ.is_world_passable_radius(
+                                        map,
+                                        def.domain,
+                                        my_pos + dir * probe,
+                                        def.radius,
+                                        in_building_tile,
+                                    ) {
+                                        let base_a = dir.to_angle();
+                                        for offset in
+                                            [0.55f32, -0.55, 1.1, -1.1, 1.65, -1.65, 2.2, -2.2]
+                                        {
+                                            let cand = angle_to_vec2(base_a + offset);
+                                            if nav_occ.is_world_passable_radius(
+                                                map,
+                                                def.domain,
+                                                my_pos + cand * probe,
+                                                def.radius,
+                                                in_building_tile,
+                                            ) {
+                                                dir = cand;
+                                                break;
+                                            }
+                                        }
                                     }
+                                    move_dir = dir;
                                 }
                             }
-                            move_dir = dir;
                         }
                     }
                 } else if is_fixed_wing && units.altitude[idx] > 1.0 {
@@ -257,11 +306,28 @@ impl SimWorld {
                     move_dir = (tangent + radial * pull).normalize_or_zero();
                 }
 
-                // Mass-weighted Boids separation (infantry can NEVER push heavy tanks/mechs!)
+                // Mass-weighted Boids separation + Flock Arrival (prevents destination clumping jitter!)
                 let my_mass = def.effective_mass();
                 let sep_radius = def.radius * 2.25;
                 let mut sep_force = Vec2::ZERO;
                 let mut neighbors = 0u32;
+                let mut idle_ally_blocking_goal = false;
+                let goal_for_flock = if !arrived
+                    && !pursuing_enemy
+                    && !is_fixed_wing
+                    && matches!(order, OrderKind::Move | OrderKind::AttackMove)
+                {
+                    let g = units.move_target[idx];
+                    let d = my_pos.distance(g);
+                    if d < def.radius * 4.5 + 48.0 {
+                        Some((g, d))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
                 grid.query_radius(my_pos, sep_radius, |other_u32| {
                     let oidx = other_u32 as usize;
                     if oidx == idx || neighbors >= 10 {
@@ -280,11 +346,25 @@ impl SimWorld {
                         let d = d2.sqrt();
                         sep_force += (delta / d) * ((min_sep - d) / min_sep) * mass_weight;
                         neighbors += 1;
+                        if let Some((g, my_d)) = goal_for_flock {
+                            if units.faction[oidx] == my_faction
+                                && !odef.is_building
+                                && units.order[oidx] == OrderKind::Idle
+                                && units.pos[oidx].distance(g) < my_d
+                            {
+                                idle_ally_blocking_goal = true;
+                            }
+                        }
                     } else if d2 < 0.0001 {
                         sep_force += Vec2::new((idx as f32).sin(), (idx as f32).cos()) * 0.5 * mass_weight;
                         neighbors += 1;
                     }
                 });
+
+                if idle_ally_blocking_goal {
+                    arrived = true;
+                    move_dir = Vec2::ZERO;
+                }
 
                 let combined = if order == OrderKind::HoldPosition {
                     Vec2::ZERO
@@ -341,6 +421,7 @@ impl SimWorld {
                     patrol_flip,
                     unreachable,
                     wants_airborne,
+                    need_flow,
                 };
             });
     }
@@ -428,26 +509,90 @@ impl SimWorld {
                 }
             }
 
-            // Silky-smooth velocity acceleration/deceleration & heading interpolation!
+            // Silky-smooth velocity acceleration/deceleration, radius-aware collision & stuck recovery!
             if !def.is_building {
+                let mut target_vel = dec.desired_vel;
+                let marching = matches!(
+                    self.units.order[idx],
+                    OrderKind::Move | OrderKind::AttackMove | OrderKind::Patrol
+                ) && def.domain != MovementDomain::Air
+                    && dec.fire_target.is_none()
+                    && target_vel.length_squared() > 16.0;
+
+                // Stuck detection & automatic unstick / crowded-destination settle!
+                if idx < self.units.stuck_timer.len() {
+                    if marching {
+                        let cur_pos = self.units.pos[idx];
+                        if cur_pos.distance_squared(self.units.stuck_anchor[idx]) > 14.0 * 14.0 {
+                            self.units.stuck_timer[idx] = 0.0;
+                            self.units.stuck_anchor[idx] = cur_pos;
+                        } else {
+                            self.units.stuck_timer[idx] += dt;
+                            let st = self.units.stuck_timer[idx];
+                            if st >= 1.5
+                                && self.units.order[idx] != OrderKind::Patrol
+                                && cur_pos.distance(self.units.move_target[idx])
+                                    < def.radius * 5.0 + 72.0
+                            {
+                                // Crowded near destination: settle cleanly into Idle instead of jittering!
+                                self.units.order[idx] = OrderKind::Idle;
+                                self.units.stuck_timer[idx] = 0.0;
+                                target_vel = Vec2::ZERO;
+                            } else if st >= 1.8 {
+                                // Side-step perpendicular nudge to break corner/bridge deadlocks!
+                                let sign = if (idx & 1) == 0 { 1.0 } else { -1.0 };
+                                let side = angle_to_vec2(target_vel.to_angle() + sign * 1.25);
+                                target_vel = side * target_vel.length().max(def.speed * 0.65);
+                                if st >= 3.2 {
+                                    self.units.stuck_timer[idx] = 0.8;
+                                    self.units.stuck_anchor[idx] = cur_pos;
+                                }
+                            }
+                        }
+                    } else {
+                        self.units.stuck_timer[idx] = 0.0;
+                        self.units.stuck_anchor[idx] = self.units.pos[idx];
+                    }
+                }
+
                 let smooth_v = self.units.vel[idx]
-                    .lerp(dec.desired_vel, (def.acceleration * dt).min(1.0));
+                    .lerp(target_vel, (def.acceleration * dt).min(1.0));
                 if smooth_v.length_squared() > 0.04 {
                     let prev = self.units.pos[idx];
+                    let prev_tile = self.map.world_to_tile(prev);
+                    let in_bldg = self.nav_occ.is_building_blocked(prev_tile.0, prev_tile.1);
                     let next_pos = Vec2::new(
                         (prev.x + smooth_v.x * dt).clamp(16.0, ww),
                         (prev.y + smooth_v.y * dt).clamp(16.0, wh),
                     );
-                    if self.map.is_passable_world(next_pos, def.domain) {
+                    if self.nav_occ.is_world_passable_radius(
+                        &self.map,
+                        def.domain,
+                        next_pos,
+                        def.radius,
+                        in_bldg,
+                    ) {
                         self.units.pos[idx] = next_pos;
                         self.units.vel[idx] = smooth_v;
                     } else {
                         let try_x = Vec2::new(next_pos.x, prev.y);
                         let try_y = Vec2::new(prev.x, next_pos.y);
-                        if self.map.is_passable_world(try_x, def.domain) {
+                        if self.nav_occ.is_world_passable_radius(
+                            &self.map,
+                            def.domain,
+                            try_x,
+                            def.radius,
+                            in_bldg,
+                        ) {
                             self.units.pos[idx] = try_x;
                             self.units.vel[idx] = Vec2::new(smooth_v.x, 0.0);
-                        } else if self.map.is_passable_world(try_y, def.domain) {
+                        } else if self.nav_occ.is_world_passable_radius(
+                            &self.map,
+                            def.domain,
+                            try_y,
+                            def.radius,
+                            in_bldg,
+                        ) {
                             self.units.pos[idx] = try_y;
                             self.units.vel[idx] = Vec2::new(0.0, smooth_v.y);
                         } else {

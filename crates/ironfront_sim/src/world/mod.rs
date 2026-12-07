@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::bot_api::{build_bot_observation, BotController, BotProfile, BuiltinTacticalBot};
 use crate::events::{BattleAlert, VfxEvent};
-use crate::flowfield::FlowFieldCache;
 use crate::fog::FogGrid;
 use crate::map::GameMap;
+use crate::nav::{FlowFieldCache, FlowRequest, NavOccupancy};
 use crate::report::MatchTelemetry;
 use crate::script::{
     ModCustomAlert, ModScriptEngine, ModUiRuntime, ScriptEffect, ScriptWorldSnapshot,
@@ -70,6 +70,7 @@ pub(super) struct UnitDecision {
     patrol_flip: bool,
     unreachable: bool,
     wants_airborne: bool,
+    need_flow: Option<FlowRequest>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -126,6 +127,8 @@ pub struct SimWorld {
     pub(super) last_attack_alert_tick: [u64; MAX_FACTIONS],
     pub unit_grid: SpatialHashGrid,
     pub proj_grid: SpatialHashGrid,
+    pub nav_occ: NavOccupancy,
+    pub nav_dirty: bool,
     pub flow_fields: FlowFieldCache,
     pub faction_credits: [f32; MAX_FACTIONS],
     pub faction_income: [f32; MAX_FACTIONS],
@@ -190,9 +193,11 @@ impl SimWorld {
 
     pub fn new_with_config(cfg: MapGenConfig) -> Self {
         let map = GameMap::generate_with_config(cfg.clone());
+        let mw = map.width;
+        let mh = map.height;
         let ww = map.world_width();
         let wh = map.world_height();
-        let fog = FogGrid::new(ww, wh, map.width / 2, map.height / 2);
+        let fog = FogGrid::new(ww, wh, mw / 2, mh / 2);
         let mut bots: [Option<Box<dyn BotController>>; MAX_FACTIONS] =
             std::array::from_fn(|_| None);
         bots[1] = Some(Box::new(BuiltinTacticalBot::new(BotProfile::BalancedCommander)));
@@ -207,7 +212,9 @@ impl SimWorld {
             last_attack_alert_tick: [0; MAX_FACTIONS],
             unit_grid: SpatialHashGrid::new(ww, wh, 64.0),
             proj_grid: SpatialHashGrid::new(ww, wh, 64.0),
-            flow_fields: FlowFieldCache::new(32),
+            nav_occ: NavOccupancy::new(mw, mh),
+            nav_dirty: true,
+            flow_fields: FlowFieldCache::new(96),
             faction_credits: [2500.0; MAX_FACTIONS],
             faction_income: [0.0; MAX_FACTIONS],
             faction_resources: {
@@ -301,6 +308,8 @@ impl SimWorld {
             self.spawn_starter_base(registry, faction, origin, dir, start_preset);
         }
         self.update_fog(registry);
+        self.nav_occ.rebuild(&self.map, &self.units, registry);
+        self.nav_dirty = false;
         self.init_mod_runtime(registry);
         self.init_config.active_mods = registry.active_mods.iter().map(|m| m.id.clone()).collect();
     }
@@ -486,8 +495,11 @@ impl SimWorld {
                 } => {
                     if let Some(def_id) = registry.find_id(&def_name) {
                         let def = registry.get(def_id);
-                        let p = self.map.find_nearest_passable(pos, def.domain);
+                        let p = self.nav_occ.find_nearest_passable(&self.map, pos, def.domain);
                         self.units.spawn(def_id, registry, faction, p, 0.0);
+                        if def.is_building {
+                            self.nav_dirty = true;
+                        }
                     }
                 }
                 ScriptEffect::DealAreaDamage {
@@ -797,6 +809,7 @@ impl SimWorld {
             }
             self.units.order[idx] = OrderKind::AttackMove;
             self.units.move_target[idx] = enemy_center;
+            self.units.move_flow_goal[idx] = enemy_center;
         }
     }
 
@@ -827,14 +840,30 @@ impl SimWorld {
         // 1. Run active Bot controllers (supports Human vs Bot AND Bot vs Bot!)
         self.run_bots(registry);
 
-        // 2. Rebuild flat spatial hash grids
+        // 2. Rebuild flat spatial hash grids & lazily refresh dynamic building occupancy when changed
         self.rebuild_spatial_grids();
+        if self.nav_dirty {
+            self.nav_occ.rebuild(&self.map, &self.units, registry);
+            self.nav_dirty = false;
+        }
 
         // 3. Economy, shield regen, veteran self-repair, factory production & engineer nano-beams
         self.update_economy_engineers_and_shields(registry, dt);
 
         // 4. Parallel steering, separation, patrol, & target acquisition
         self.compute_unit_decisions_parallel(registry, dt);
+
+        // 4b. Demand-driven Flow Field budget (computes up to 4 missing/stale flow fields per tick deterministically!)
+        let mut flow_reqs: Vec<FlowRequest> = Vec::new();
+        for dec in &self.decisions_scratch {
+            if let Some(req) = dec.need_flow {
+                flow_reqs.push(req);
+            }
+        }
+        if !flow_reqs.is_empty() {
+            self.flow_fields
+                .process_requests(&self.map, &self.nav_occ, flow_reqs, self.tick, 2);
+        }
 
         // 5. Apply movement, flight lifecycle, trails, and multi-barrel firing
         self.apply_unit_decisions(registry, dt);

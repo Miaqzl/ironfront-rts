@@ -80,6 +80,14 @@ pub struct UnitStore {
 
     pub order: Vec<OrderKind>,
     pub move_target: Vec<Vec2>,
+    /// Shared group FlowField anchor so formation units reuse ONE flow field while fanning into personal `move_target` slots!
+    #[serde(default)]
+    pub move_flow_goal: Vec<Vec2>,
+    /// Stuck-detection accumulator (seconds spent with minimal displacement while marching).
+    #[serde(default)]
+    pub stuck_timer: Vec<f32>,
+    #[serde(default)]
+    pub stuck_anchor: Vec<Vec2>,
     pub patrol_waypoints: Vec<Vec<Vec2>>,
     pub patrol_cursor: Vec<usize>,
     pub attack_target: Vec<UnitId>,
@@ -128,6 +136,9 @@ impl UnitStore {
             buff_armor_bonus: Vec::with_capacity(cap),
             order: Vec::with_capacity(cap),
             move_target: Vec::with_capacity(cap),
+            move_flow_goal: Vec::with_capacity(cap),
+            stuck_timer: Vec::with_capacity(cap),
+            stuck_anchor: Vec::with_capacity(cap),
             patrol_waypoints: Vec::with_capacity(cap),
             patrol_cursor: Vec::with_capacity(cap),
             attack_target: Vec::with_capacity(cap),
@@ -264,6 +275,11 @@ impl UnitStore {
             }
             self.order[idx] = OrderKind::Idle;
             self.move_target[idx] = pos;
+            if idx < self.move_flow_goal.len() {
+                self.move_flow_goal[idx] = pos;
+                self.stuck_timer[idx] = 0.0;
+                self.stuck_anchor[idx] = pos;
+            }
             self.patrol_waypoints[idx].clear();
             self.patrol_cursor[idx] = 0;
             self.attack_target[idx] = UnitId::INVALID;
@@ -317,6 +333,9 @@ impl UnitStore {
             self.buff_armor_bonus.push(0.0);
             self.order.push(OrderKind::Idle);
             self.move_target.push(pos);
+            self.move_flow_goal.push(pos);
+            self.stuck_timer.push(0.0);
+            self.stuck_anchor.push(pos);
             self.patrol_waypoints.push(Vec::new());
             self.patrol_cursor.push(0);
             self.attack_target.push(UnitId::INVALID);

@@ -488,6 +488,9 @@ impl SimWorld {
             let lost_display_name = def.display_name.clone();
             let lost_cost = def.cost;
             self.units.despawn(target_idx);
+            if was_building {
+                self.nav_dirty = true;
+            }
             self.metrics.units_destroyed_total += 1;
 
             self.telemetry.record_kill(

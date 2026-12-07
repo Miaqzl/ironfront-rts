@@ -218,6 +218,9 @@ impl SimWorld {
                         let stop_pt = spos + dir * stand_off;
                         self.units.order[idx] = OrderKind::Move;
                         self.units.move_target[idx] = stop_pt;
+                        if idx < self.units.move_flow_goal.len() {
+                            self.units.move_flow_goal[idx] = stop_pt;
+                        }
                     }
                 }
             }
@@ -235,7 +238,8 @@ impl SimWorld {
                     if self.units.build_progress[idx] >= prod_def.build_time {
                         self.units.build_progress[idx] = 0.0;
                         self.units.build_queue[idx].pop_front();
-                        let spawn_pos = self.map.find_nearest_passable(
+                        let spawn_pos = self.nav_occ.find_nearest_passable(
+                            &self.map,
                             self.units.pos[idx]
                                 + Vec2::new(def.radius + prod_def.radius + 8.0, 0.0),
                             prod_def.domain,
@@ -321,6 +325,9 @@ impl SimWorld {
             let idx = uid.index as usize;
             self.units.order[idx] = OrderKind::AttackMove;
             self.units.move_target[idx] = rally;
+            if idx < self.units.move_flow_goal.len() {
+                self.units.move_flow_goal[idx] = rally;
+            }
             let fidx = faction.0 as usize;
             if fidx < MAX_FACTIONS {
                 self.faction_stats[fidx].units_produced += 1;
