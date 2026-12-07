@@ -68,6 +68,15 @@ pub struct BotProjectileView {
     pub interceptable: bool,
 }
 
+/// Recent battlefield alert snapshot exposed to Bots (for rapid base defense & production tracking).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BotAlertView {
+    pub kind: String,
+    pub pos: Vec2,
+    pub def_id: UnitDefId,
+    pub def_name: String,
+}
+
 /// Read-only snapshot of a single visible unit/building exposed to Bots (JSON-serializable!).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotUnitView {
@@ -90,6 +99,9 @@ pub struct BotUnitView {
     pub order: String,
     pub move_target: Vec2,
     pub build_queue_len: usize,
+    /// Ordered list of queued unit `def_id`s on owned/allied factories (empty for enemy units).
+    #[serde(default)]
+    pub build_queue_defs: Vec<UnitDefId>,
 }
 
 /// Fair, Fog-of-War-filtered game state observation passed to any Bot (built-in or external JSON process).
@@ -112,6 +124,9 @@ pub struct BotObservation {
     pub ally_units: Vec<BotUnitView>,
     pub visible_enemies: Vec<BotUnitView>,
     pub visible_projectiles: Vec<BotProjectileView>,
+    /// Tactical alerts for this faction emitted since the last tick (e.g. under_attack, structure_lost, building_completed, unit_produced).
+    #[serde(default)]
+    pub battle_alerts: Vec<BotAlertView>,
     /// Populated on the first observation (tick <= 15) so Bots can read full unit/building stats dynamically.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit_catalog: Option<Vec<BotUnitDefInfo>>,
@@ -292,7 +307,7 @@ pub fn build_bot_observation(
             OrderKind::HoldPosition => "hold_position",
         };
 
-        let make_view = |qlen: usize| BotUnitView {
+        let make_view = |qlen: usize, qdefs: Vec<UnitDefId>| BotUnitView {
             id: world.units.unit_id(idx),
             def_id,
             def_name: def.id.clone(),
@@ -312,16 +327,19 @@ pub fn build_bot_observation(
             order: order_str.to_string(),
             move_target: world.units.move_target[idx],
             build_queue_len: qlen,
+            build_queue_defs: qdefs,
         };
 
         if u_fac == faction {
-            my_units.push(make_view(world.units.build_queue[idx].len()));
+            let qdefs: Vec<UnitDefId> = world.units.build_queue[idx].iter().copied().collect();
+            my_units.push(make_view(qdefs.len(), qdefs));
         } else if world.is_ally(faction, u_fac) {
             if !respect_fog || world.shared_ally_vision || world.fog.is_visible(faction, pos) {
-                ally_units.push(make_view(world.units.build_queue[idx].len()));
+                let qdefs: Vec<UnitDefId> = world.units.build_queue[idx].iter().copied().collect();
+                ally_units.push(make_view(qdefs.len(), qdefs));
             }
         } else if !respect_fog || world.fog.is_visible(faction, pos) {
-            visible_enemies.push(make_view(0));
+            visible_enemies.push(make_view(0, Vec::new()));
         }
     }
 
@@ -422,6 +440,26 @@ pub fn build_bot_observation(
         None
     };
 
+    let battle_alerts: Vec<BotAlertView> = world
+        .battle_alerts
+        .iter()
+        .filter(|a| a.faction == faction)
+        .map(|a| {
+            let kind = match a.kind {
+                crate::events::BattleAlertKind::UnderAttack => "under_attack",
+                crate::events::BattleAlertKind::UnitProduced => "unit_produced",
+                crate::events::BattleAlertKind::BuildingCompleted => "building_completed",
+                crate::events::BattleAlertKind::StructureLost => "structure_lost",
+            };
+            BotAlertView {
+                kind: kind.to_string(),
+                pos: a.pos,
+                def_id: a.def_id,
+                def_name: registry.get(a.def_id).id.clone(),
+            }
+        })
+        .collect();
+
     BotObservation {
         protocol_version: BOT_PROTOCOL_VERSION,
         tick: world.tick,
@@ -440,6 +478,7 @@ pub fn build_bot_observation(
         ally_units,
         visible_enemies,
         visible_projectiles,
+        battle_alerts,
         unit_catalog,
         map_info,
     }
