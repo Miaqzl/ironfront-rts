@@ -1,6 +1,6 @@
 use glam::Vec2;
 use ironfront_core::{angle_to_vec2, FactionId, FlightState, TerrainType};
-use ironfront_data::{DataRegistry, EffectTemplate, EmitterTrigger};
+use ironfront_data::{DataRegistry, EffectTemplate, EmitterTrigger, TrailStyle};
 use ironfront_sim::SimWorld;
 
 use crate::camera::Camera2D;
@@ -199,36 +199,181 @@ impl VfxSystem {
             }
         }
 
-        // 2. Projectile In-Flight Smoke / Bubble Trails (frustum + FoW culled!)
+        // 2. Projectile In-Flight Smoke / Tracer / Mach Ring / Bubble Trails (frustum + FoW + load-capped!)
         let prev_t = self.trail_clock;
         self.trail_clock += dt;
-        let trail_interval = 0.045;
+        let trail_interval = if world.projectiles.len() > 220 { 0.065 } else { 0.036 };
         if (self.trail_clock / trail_interval).floor() > (prev_t / trail_interval).floor() {
             let mut trail_emitted = 0usize;
             for p in &world.projectiles {
-                if trail_emitted >= 90 {
+                if trail_emitted >= 110 {
                     break;
                 }
                 if !p.alive || !in_view(p.pos) || !fog_visible(p.pos) {
                     continue;
                 }
-                let Some(w) = registry
+                let draw_p = p.pos - Vec2::new(0.0, p.height);
+                let fwd_ang = p.vel.to_angle();
+                let back_ang = fwd_ang + std::f32::consts::PI;
+
+                // Optional custom TOML trail template takes priority if configured on the weapon
+                let custom_tpl = registry
                     .get(p.source_def)
                     .weapons
                     .get(p.weapon_idx as usize)
-                else {
+                    .and_then(|w| w.trail_effect.as_deref())
+                    .and_then(|k| registry.effect(k));
+                if let Some(tpl) = custom_tpl {
+                    self.spawn_from_template(tpl, draw_p, back_ang, 1.0, TerrainType::Grass);
+                    trail_emitted += 1;
                     continue;
-                };
-                let Some(trail_key) = w.trail_effect.as_deref() else {
-                    continue;
-                };
-                let Some(tpl) = registry.effect(trail_key) else {
-                    continue;
-                };
-                let draw_p = p.pos - Vec2::new(0.0, p.height);
-                let back_ang = p.vel.to_angle() + std::f32::consts::PI;
-                self.spawn_from_template(tpl, draw_p, back_ang, 1.0, TerrainType::Grass);
-                trail_emitted += 1;
+                }
+
+                // Built-in caliber-graded flight trail choreography (`TrailStyle`)!
+                match p.trail_style {
+                    TrailStyle::None => {}
+                    TrailStyle::LightTracer => {
+                        self.push_particle(Particle {
+                            pos: draw_p - p.vel.normalize_or_zero() * 4.0,
+                            vel: Vec2::ZERO,
+                            angle: fwd_ang,
+                            size: Vec2::new(7.5, 1.1),
+                            grow: -10.0,
+                            color: [1.0, 0.90, 0.56, 0.55],
+                            life: 0.07,
+                            max_life: 0.07,
+                            shape: 2,
+                        });
+                        trail_emitted += 1;
+                    }
+                    TrailStyle::ShellWisp => {
+                        let sv = (self.rng.next_f32() * 3.0) as u8;
+                        let rang = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                        let rspin = self.rng.range_f32(-1.0, 1.0);
+                        self.push_sprite_fx(SpriteEffect {
+                            pos: draw_p,
+                            vel: angle_to_vec2(back_ang) * 10.0,
+                            drag: 3.0,
+                            angle: rang,
+                            spin: rspin,
+                            size: Vec2::splat(4.5),
+                            grow: 9.0,
+                            tint: [0.82, 0.80, 0.76, 0.36],
+                            life: 0.24,
+                            max_life: 0.24,
+                            anim: SpriteAnimKind::SmokePuff(sv),
+                            custom_key: None,
+                            fade_out: true,
+                        });
+                        trail_emitted += 1;
+                    }
+                    TrailStyle::HeavySmoke | TrailStyle::ArtillerySmoke => {
+                        let sv = (self.rng.next_f32() * 3.0) as u8;
+                        let sz = if p.trail_style == TrailStyle::HeavySmoke { 7.5 } else { 6.2 };
+                        let v_ang = back_ang + self.rng.range_f32(-0.25, 0.25);
+                        let rang = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                        let rspin = self.rng.range_f32(-1.4, 1.4);
+                        self.push_sprite_fx(SpriteEffect {
+                            pos: draw_p,
+                            vel: angle_to_vec2(v_ang) * 14.0,
+                            drag: 2.2,
+                            angle: rang,
+                            spin: rspin,
+                            size: Vec2::splat(sz),
+                            grow: 15.0,
+                            tint: [0.78, 0.76, 0.72, 0.56],
+                            life: 0.52,
+                            max_life: 0.52,
+                            anim: SpriteAnimKind::SmokePuff(sv),
+                            custom_key: None,
+                            fade_out: true,
+                        });
+                        trail_emitted += 1;
+                    }
+                    TrailStyle::RailgunIon => {
+                        // Iconic hypervelocity Mach condensation ring + ionized cyan streak!
+                        self.push_sprite_fx(SpriteEffect {
+                            pos: draw_p,
+                            vel: Vec2::ZERO,
+                            drag: 0.0,
+                            angle: fwd_ang,
+                            spin: 0.0,
+                            size: Vec2::splat(16.0),
+                            grow: 32.0,
+                            tint: [0.58, 0.96, 1.0, 0.78],
+                            life: 0.16,
+                            max_life: 0.16,
+                            anim: SpriteAnimKind::Static("fx_mach_ring"),
+                            custom_key: None,
+                            fade_out: true,
+                        });
+                        let v_ang = back_ang + self.rng.range_f32(-0.3, 0.3);
+                        self.push_particle(Particle {
+                            pos: draw_p,
+                            vel: angle_to_vec2(v_ang) * 22.0,
+                            angle: fwd_ang,
+                            size: Vec2::new(10.0, 1.6),
+                            grow: -6.0,
+                            color: [0.55, 0.98, 1.0, 0.85],
+                            life: 0.15,
+                            max_life: 0.15,
+                            shape: 2,
+                        });
+                        trail_emitted += 1;
+                    }
+                    TrailStyle::MissilePlume => {
+                        let sv = (self.rng.next_f32() * 3.0) as u8;
+                        // Bright flickering rocket exhaust flame + thick curling white smoke plume!
+                        self.push_particle(Particle {
+                            pos: draw_p - p.vel.normalize_or_zero() * 5.0,
+                            vel: angle_to_vec2(back_ang) * 28.0,
+                            angle: fwd_ang,
+                            size: Vec2::splat(3.2),
+                            grow: -6.0,
+                            color: [1.0, 0.76, 0.24, 0.95],
+                            life: 0.08,
+                            max_life: 0.08,
+                            shape: 0,
+                        });
+                        let v_ang = back_ang + self.rng.range_f32(-0.3, 0.3);
+                        let rang = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                        let rspin = self.rng.range_f32(-1.8, 1.8);
+                        self.push_sprite_fx(SpriteEffect {
+                            pos: draw_p - p.vel.normalize_or_zero() * 6.0,
+                            vel: angle_to_vec2(v_ang) * 18.0,
+                            drag: 2.5,
+                            angle: rang,
+                            spin: rspin,
+                            size: Vec2::splat(6.5),
+                            grow: 15.0,
+                            tint: [0.92, 0.92, 0.90, 0.68],
+                            life: 0.62,
+                            max_life: 0.62,
+                            anim: SpriteAnimKind::SmokePuff(sv),
+                            custom_key: None,
+                            fade_out: true,
+                        });
+                        trail_emitted += 1;
+                    }
+                    TrailStyle::TorpedoBubbles => {
+                        // Subsurface white rising bubble stream!
+                        let ox = self.rng.range_f32(-2.0, 2.0);
+                        let oy = self.rng.range_f32(-2.0, 2.0);
+                        let bsz = self.rng.range_f32(2.4, 4.2);
+                        self.push_particle(Particle {
+                            pos: draw_p + Vec2::new(ox, oy),
+                            vel: angle_to_vec2(back_ang) * 12.0,
+                            angle: 0.0,
+                            size: Vec2::splat(bsz),
+                            grow: 3.5,
+                            color: [0.84, 0.96, 1.0, 0.62],
+                            life: 0.55,
+                            max_life: 0.55,
+                            shape: 1,
+                        });
+                        trail_emitted += 1;
+                    }
+                }
             }
         }
     }

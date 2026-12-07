@@ -110,7 +110,16 @@ impl SimWorld {
 
                 if let (Some(weapon), Some((tidx, tpos, d2))) = (def.weapons.first(), best_target) {
                     let eff_range = weapon.range * range_bonus;
-                    let aim_angle = (tpos - my_pos).to_angle();
+                    // Veterancy-scaled moving target prediction (Rank 0..3 proficiency from rules.toml!)
+                    let aim_pos = compute_lead_aim_point(
+                        my_pos,
+                        tpos,
+                        units.vel[tidx],
+                        weapon,
+                        units.rank[idx],
+                        &registry.rules,
+                    );
+                    let aim_angle = (aim_pos - my_pos).to_angle();
                     let is_fixed = weapon.turret_fixed || weapon.turret_turn_rate <= 0.0;
                     if !is_fixed {
                         desired_turret =
@@ -126,7 +135,7 @@ impl SimWorld {
                     };
                     let aligned = angle_diff(desired_turret, aim_angle).abs() <= arc_tol;
                     if can_fire_now && in_range && aligned && units.weapon_cd[idx] <= 0.0 {
-                        fire_target = Some((tidx, tpos));
+                        fire_target = Some((tidx, aim_pos));
                     }
                 } else if !def.is_building {
                     desired_turret = rotate_towards(my_turret, my_heading, 2.5 * dt);
@@ -677,7 +686,18 @@ impl SimWorld {
                         weapon.burst_count
                     };
                     let cursor = self.units.barrel_cursor[idx];
-                    self.fire_weapon_mount(idx, 0, weapon, mount_world, fire_angle, tidx, tpos, cursor, shots);
+                    self.fire_weapon_mount(
+                        idx,
+                        0,
+                        weapon,
+                        mount_world,
+                        fire_angle,
+                        tidx,
+                        tpos,
+                        cursor,
+                        shots,
+                        registry,
+                    );
                     if idx < self.units.turret_recoil.len() {
                         if weapon.recoil_distance > 0.0 {
                             self.units.turret_recoil[idx] = weapon.recoil_distance;
@@ -771,7 +791,15 @@ impl SimWorld {
                     });
 
                     if let Some((tidx, tpos, _)) = best {
-                        let aim = (tpos - mount_world).to_angle();
+                        let aim_pos = compute_lead_aim_point(
+                            mount_world,
+                            tpos,
+                            self.units.vel[tidx],
+                            weapon,
+                            self.units.rank[idx],
+                            &registry.rules,
+                        );
+                        let aim = (aim_pos - mount_world).to_angle();
                         let is_fixed = weapon.turret_fixed || weapon.turret_turn_rate <= 0.0;
                         let cur_ang = self.units.extra_turrets[idx][extra_idx].angle;
                         let new_ang = if is_fixed {
@@ -811,9 +839,10 @@ impl SimWorld {
                                     mount_world,
                                     new_ang,
                                     tidx,
-                                    tpos,
+                                    aim_pos,
                                     cursor,
                                     shots,
+                                    registry,
                                 );
                                 if weapon.recoil_distance > 0.0 {
                                     self.units.extra_turrets[idx][extra_idx].recoil =
@@ -854,6 +883,38 @@ impl SimWorld {
             }
         }
     }
+}
+
+#[inline]
+fn compute_lead_aim_point(
+    shooter_pos: Vec2,
+    target_pos: Vec2,
+    target_vel: Vec2,
+    weapon: &WeaponDef,
+    rank: u8,
+    rules: &ironfront_data::GameRules,
+) -> Vec2 {
+    if !weapon.effective_ammo_category().uses_target_leading()
+        || weapon.hitscan
+        || target_vel.length_squared() < 4.0
+    {
+        return target_pos;
+    }
+    let lead_factor = rules
+        .veterancy
+        .lead_accuracy_by_rank
+        .get(rank.min(3) as usize)
+        .copied()
+        .unwrap_or(0.25)
+        .clamp(0.0, 1.0);
+    if lead_factor <= 0.001 {
+        return target_pos;
+    }
+    let speed = weapon.projectile_speed.max(60.0);
+    let t1 = (shooter_pos.distance(target_pos) / speed).clamp(0.0, 2.2);
+    let p1 = target_pos + target_vel * (t1 * lead_factor);
+    let t2 = (shooter_pos.distance(p1) / speed).clamp(0.0, 2.2);
+    target_pos + target_vel * (t2 * lead_factor)
 }
 
 #[inline]

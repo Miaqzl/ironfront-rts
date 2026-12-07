@@ -1,0 +1,15 @@
+id = "laser_beam"
+display_name = "高能战术聚焦光束"
+category = "beam"
+projectile_kind = "laser"
+sprite_key = "proj_laser"
+visual_size = [22.0, 2.4]
+speed = 1400.0
+damage = 45.0
+armor_pen = 18.0
+shield_pierce = 0.25
+splash_radius = 0.0
+hitscan = true
+interceptable = false
+trail_style = "none"
+impact_style = "beam_burn"

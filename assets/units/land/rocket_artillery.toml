@@ -22,6 +22,7 @@ vfx_kind = "tank_treads"
 
 [[weapons]]
 name = "MLRS Volley"
+ammo = "mlrs_rocket"
 damage = 54.0
 armor_pen = 14.0
 range = 375.0
@@ -42,7 +43,6 @@ turret_turn_rate = 2.4
 muzzle_points = [[10.0, -5.5], [10.0, -1.8], [10.0, 1.8], [10.0, 5.5]]
 muzzle_flash_scale = 1.1
 recoil_distance = 2.0
-trail_effect = "missile_trail"
 
 [[emitters]]
 name = "rear_exhaust"

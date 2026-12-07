@@ -19,6 +19,7 @@ visual_size = 56.0
 
 [[weapons]]
 name = "Hypervelocity Railgun"
+ammo = "railgun_slug"
 damage = 215.0
 armor_pen = 34.0
 range = 425.0

@@ -22,6 +22,7 @@ vfx_kind = "jet_contrail"
 
 [[weapons]]
 name = "Air-to-Air Sidewinder"
+ammo = "sam_missile"
 damage = 38.0
 armor_pen = 12.0
 range = 245.0
@@ -38,7 +39,6 @@ turret_fixed = true
 firing_arc_deg = 28.0
 turret_turn_rate = 0.0
 muzzle_offset = 14.0
-trail_effect = "missile_trail"
 
 [[attachments]]
 name = "port_nav_light"

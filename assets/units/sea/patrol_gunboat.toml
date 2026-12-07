@@ -20,6 +20,7 @@ vfx_kind = "naval_light_wake"
 
 [[weapons]]
 name = "Twin 30mm Naval Gun"
+ammo = "rotary_20mm"
 turret_id = "deck_mg"
 render_order = 2
 mount_offset = [5.0, 0.0]

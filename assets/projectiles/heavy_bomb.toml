@@ -1,0 +1,15 @@
+id = "heavy_bomb"
+display_name = "500kg 航空高爆重磅炸弹"
+category = "artillery"
+projectile_kind = "bomb"
+sprite_key = "proj_bomb"
+visual_size = [11.0, 5.2]
+speed = 240.0
+ballistic_arc = 36.0
+inaccuracy_radius = 16.0
+damage = 145.0
+armor_pen = 20.0
+splash_radius = 52.0
+interceptable = true
+trail_style = "artillery_smoke"
+impact_style = "heavy_ordnance"

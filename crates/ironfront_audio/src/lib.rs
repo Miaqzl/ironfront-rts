@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::Vec2;
-use ironfront_data::{DataRegistry, ProjectileKind};
+use ironfront_data::{DataRegistry, ImpactStyle, ProjectileKind};
 use ironfront_sim::VfxEvent;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
 
@@ -246,6 +246,71 @@ impl AudioEngine {
                             0.36 * atten,
                             Duration::from_millis(85),
                         );
+                    }
+                }
+                VfxEvent::HitscanBeam { from, .. } => {
+                    let d2 = cam_pos.distance_squared(from);
+                    if d2 <= hear_r2 {
+                        let atten = (1.0 - (d2.sqrt() / hear_radius)).powi(2).clamp(0.05, 1.0);
+                        self.play_internal(SfxKind::Laser, 0.34 * atten, Duration::from_millis(65));
+                    }
+                }
+                VfxEvent::OrdnanceImpact {
+                    pos,
+                    style,
+                    radius,
+                    on_water,
+                    ..
+                } => {
+                    let d2 = cam_pos.distance_squared(pos);
+                    if d2 <= hear_r2 {
+                        let atten = (1.0 - (d2.sqrt() / hear_radius)).powi(2).clamp(0.05, 1.0);
+                        let (k, gain, gap_ms) = match style {
+                            ImpactStyle::LightSpark => (
+                                if on_water {
+                                    SfxKind::ExplosionWater
+                                } else {
+                                    SfxKind::Rifle
+                                },
+                                0.14,
+                                90,
+                            ),
+                            ImpactStyle::MediumHe => (
+                                if on_water {
+                                    SfxKind::ExplosionWater
+                                } else {
+                                    SfxKind::ExplosionLand
+                                },
+                                (0.34 + radius * 0.008).min(0.62),
+                                85,
+                            ),
+                            ImpactStyle::HeavyOrdnance => (
+                                if on_water {
+                                    SfxKind::ExplosionWater
+                                } else {
+                                    SfxKind::ExplosionLand
+                                },
+                                (0.58 + radius * 0.010).min(0.88),
+                                95,
+                            ),
+                            ImpactStyle::RailgunArc => (SfxKind::Railgun, 0.46, 95),
+                            ImpactStyle::MissileBlast => (
+                                if on_water {
+                                    SfxKind::ExplosionWater
+                                } else {
+                                    SfxKind::ExplosionLand
+                                },
+                                (0.44 + radius * 0.009).min(0.76),
+                                85,
+                            ),
+                            ImpactStyle::TorpedoGeyser => (
+                                SfxKind::ExplosionWater,
+                                (0.60 + radius * 0.010).min(0.88),
+                                95,
+                            ),
+                            ImpactStyle::BeamBurn => (SfxKind::Laser, 0.18, 95),
+                        };
+                        self.play_internal(k, gain * atten, Duration::from_millis(gap_ms));
                     }
                 }
                 VfxEvent::Explosion {

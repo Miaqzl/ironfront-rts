@@ -26,6 +26,7 @@ beam_color = [1.0, 0.85, 0.35, 1.0]
 
 [[weapons]]
 name = "Anti-Ship/AA VLS"
+ammo = "anti_ship_missile"
 turret_id = "vls_launcher"
 render_order = 2
 mount_offset = [3.0, 0.0]
@@ -46,4 +47,3 @@ can_hit_sea = true
 can_hit_air = true
 can_hit_submerged = true
 muzzle_offset = 10.0
-trail_effect = "missile_trail"

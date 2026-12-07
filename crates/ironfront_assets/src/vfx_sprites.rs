@@ -115,9 +115,12 @@ pub fn generate_vfx_sprites() -> Vec<(&'static str, usize, usize, Vec<u8>)> {
         out.push((key, c.width, c.height, rgba));
     };
 
-    // 1. 8 Detailed Pixel-Art Projectiles (48x48, facing +X)
+    // 1. 11 Detailed Pixel-Art Projectiles (48x48, facing +X — distinct Light / Medium / Heavy / Special silhouettes!)
     push("proj_bullet", draw_proj_bullet());
+    push("proj_light_bullet", draw_proj_light_bullet());
     push("proj_shell", draw_proj_shell());
+    push("proj_medium_shell", draw_proj_shell());
+    push("proj_heavy_shell", draw_proj_heavy_shell());
     push("proj_missile", draw_proj_missile());
     push("proj_torpedo", draw_proj_torpedo());
     push("proj_bomb", draw_proj_bomb());
@@ -172,6 +175,30 @@ pub fn generate_vfx_sprites() -> Vec<(&'static str, usize, usize, Vec<u8>)> {
         push(key, draw_hit_energy_frame(f));
     }
 
+    // 5b. 4-Frame Pixel-Art Jagged Shockwave Pressure Ring (64x64 — replaces flat geometric rings!)
+    for f in 0..4 {
+        let key = match f {
+            0 => "fx_shockwave_0",
+            1 => "fx_shockwave_1",
+            2 => "fx_shockwave_2",
+            _ => "fx_shockwave_3",
+        };
+        push(key, draw_shockwave_frame(f));
+    }
+
+    // 5c. 3-Frame Pixel-Art Bullet/Shell Earthen Dust Impact Puff (48x48)
+    for f in 0..3 {
+        let key = match f {
+            0 => "fx_dust_hit_0",
+            1 => "fx_dust_hit_1",
+            _ => "fx_dust_hit_2",
+        };
+        push(key, draw_dust_hit_frame(f));
+    }
+
+    // 5d. Hypervelocity Railgun Mach Condensation Ring (48x48)
+    push("fx_mach_ring", draw_mach_ring());
+
     // 6. 2-Variant Pixel-Art Cannon Muzzle Blast (48x48, facing +X)
     push("fx_muzzle_0", draw_muzzle_frame(0));
     push("fx_muzzle_1", draw_muzzle_frame(1));
@@ -212,6 +239,47 @@ fn draw_proj_bullet() -> PixelCanvas {
     c.rect(32, 23, 8, 3, [255, 232, 138, 255]);
     c.rect(38, 23, 5, 3, [255, 252, 225, 255]);
     c.set(43, 24, [255, 255, 255, 255]);
+    c
+}
+
+/// Razor-thin light rifle / HMG tracer dart (5.56mm–20mm): crisp golden-white needle silhouette.
+fn draw_proj_light_bullet() -> PixelCanvas {
+    let mut c = PixelCanvas::new(48);
+    for x in 10..37 {
+        let t = (x - 10) as f32 / 27.0;
+        let a = (t * t * 215.0) as u8;
+        blend_px(&mut c, x, 23, [255, 195, 76, a / 2]);
+        blend_px(&mut c, x, 24, [255, 244, 185, a]);
+        blend_px(&mut c, x, 25, [255, 195, 76, a / 2]);
+    }
+    c.rect(35, 23, 6, 3, [215, 152, 48, 255]);
+    c.rect(37, 23, 5, 2, [255, 242, 168, 255]);
+    c.rect(41, 24, 3, 1, [255, 255, 240, 255]);
+    c
+}
+
+/// Massive heavy battleship / siege artillery shell (155mm–406mm): dark steel ogive, gold bands & roaring tail!
+fn draw_proj_heavy_shell() -> PixelCanvas {
+    let mut c = PixelCanvas::new(48);
+    // Thick roaring propellant wake (x=1..18)
+    draw_puff_lobe(&mut c, 7.0, 24.0, 6.2, [255, 224, 118, 200], [245, 128, 32, 185], [160, 48, 18, 120], 31);
+    draw_puff_lobe(&mut c, 13.0, 24.0, 5.2, [255, 252, 220, 245], [255, 190, 60, 225], [230, 88, 20, 175], 32);
+    // Chunky armored heavy shell body (x=15..45)
+    c.rect(15, 18, 21, 13, [20, 22, 26, 255]);
+    c.rect(16, 19, 19, 11, [68, 76, 86, 255]);
+    c.rect(16, 19, 19, 3, [146, 158, 172, 255]);
+    c.rect(16, 27, 19, 3, [38, 42, 48, 255]);
+    // Dual copper/gold driving bands + crimson HE warhead stripe
+    c.rect(18, 19, 3, 11, [224, 158, 56, 255]);
+    c.rect(23, 19, 2, 11, [224, 158, 56, 255]);
+    c.rect(29, 19, 5, 11, [212, 54, 38, 255]);
+    c.rect(29, 19, 5, 3, [250, 112, 74, 255]);
+    // Heavy tapered AP nose cap
+    c.rect(35, 19, 4, 11, [196, 184, 138, 255]);
+    c.rect(35, 20, 4, 3, [248, 240, 204, 255]);
+    c.rect(39, 20, 4, 9, [226, 214, 166, 255]);
+    c.rect(43, 22, 3, 5, [255, 248, 220, 255]);
+    c.set(46, 24, [255, 255, 255, 255]);
     c
 }
 
@@ -704,8 +772,107 @@ fn draw_smoke_puff(seed: u32) -> PixelCanvas {
     c
 }
 
-// ============================================================================
-// 8. PIXEL-ART SCORCH BLAST CRATER DECAL (48x48)
+/// 4-frame jagged pixel-art shockwave pressure ring (64x64) — warm dust/heat rim with dithered alpha!
+fn draw_shockwave_frame(frame: usize) -> PixelCanvas {
+    let mut c = PixelCanvas::new(64);
+    let cx = 32.0f32;
+    let cy = 32.0f32;
+    let t = frame as f32 / 3.0;
+    let outer_r = 12.0 + t * 18.0;
+    let thickness = (5.5 - t * 2.8).max(2.0);
+    let inner_r = (outer_r - thickness).max(2.0);
+    let base_alpha = (235.0 * (1.0 - t * 0.55)) as u8;
+
+    for y in 0..64 {
+        for x in 0..64 {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let ang = dy.atan2(dx);
+            let jag = 1.0 + 0.08 * (ang * 7.0 + frame as f32).sin() + 0.06 * (ang * 13.0).cos();
+            let d = (dx * dx + dy * dy).sqrt() / jag;
+            if d >= inner_r && d <= outer_r {
+                let band = (d - inner_r) / thickness.max(0.5);
+                let n = hash_f(x, y, 700 + frame as u32);
+                if band > 0.72 && n < 0.35 {
+                    continue;
+                }
+                let col = if band < 0.38 {
+                    [255, 245, 212, base_alpha]
+                } else if band < 0.72 {
+                    [235, 186, 112, (base_alpha as u16 * 3 / 4) as u8]
+                } else {
+                    [168, 146, 120, base_alpha / 2]
+                };
+                blend_px(&mut c, x, y, col);
+            }
+        }
+    }
+    c
+}
+
+/// 3-frame pixel-art bullet/shell earthen dust & gravel impact puff (48x48).
+fn draw_dust_hit_frame(frame: usize) -> PixelCanvas {
+    let mut c = PixelCanvas::new(48);
+    let cx = 24.0f32;
+    let cy = 24.0f32;
+    let spread = 3.0 + frame as f32 * 5.0;
+    let r = 6.5 + frame as f32 * 2.2;
+    let a = match frame {
+        0 => 220u8,
+        1 => 175u8,
+        _ => 115u8,
+    };
+    for i in 0..5 {
+        let ang = i as f32 * 1.256 + frame as f32 * 0.3;
+        let px = cx + ang.cos() * spread;
+        let py = cy + ang.sin() * spread;
+        draw_puff_lobe(
+            &mut c,
+            px,
+            py,
+            r * (0.75 + (i % 2) as f32 * 0.25),
+            [188, 174, 146, a],
+            [138, 124, 98, a],
+            [86, 76, 58, (a as u16 * 3 / 4) as u8],
+            920 + frame as u32 * 17 + i as u32,
+        );
+    }
+    if frame == 0 {
+        for i in 0..6 {
+            let ang = i as f32 * 1.047 + 0.2;
+            let px = (cx + ang.cos() * 9.0) as i32;
+            let py = (cy + ang.sin() * 9.0) as i32;
+            c.rect(px, py, 2, 2, [92, 80, 62, 230]);
+        }
+    }
+    c
+}
+
+/// Hypervelocity Railgun Mach condensation cone ring (48x48, facing +X).
+fn draw_mach_ring() -> PixelCanvas {
+    let mut c = PixelCanvas::new(48);
+    let cx = 24.0f32;
+    let cy = 24.0f32;
+    for y in 4..44 {
+        for x in 14..34 {
+            // Vertical foreshortened ellipse perpendicular to +X travel axis!
+            let nx = (x as f32 - cx) / 5.5;
+            let ny = (y as f32 - cy) / 16.5;
+            let d = (nx * nx + ny * ny).sqrt();
+            if d >= 0.68 && d <= 1.05 {
+                let edge = 1.0 - ((d - 0.86).abs() / 0.20).clamp(0.0, 1.0);
+                let a = (edge * 225.0) as u8;
+                let col = if edge > 0.6 {
+                    [225, 252, 255, a]
+                } else {
+                    [92, 224, 255, (a as u16 * 3 / 4) as u8]
+                };
+                blend_px(&mut c, x, y, col);
+            }
+        }
+    }
+    c
+}
 // ============================================================================
 
 fn draw_crater(seed: u32) -> PixelCanvas {

@@ -1,7 +1,7 @@
 use glam::Vec2;
 use ironfront_assets::SpriteAtlas;
 use ironfront_core::angle_to_vec2;
-use ironfront_data::{DataRegistry, ProjectileKind};
+use ironfront_data::{AmmoCategory, DataRegistry, ProjectileKind};
 use ironfront_sim::SimWorld;
 
 use crate::camera::Camera2D;
@@ -35,17 +35,26 @@ impl WorldRenderer {
                 continue;
             }
             let angle = p.vel.to_angle();
-            let (skey, base_sz) = match p.kind {
-                ProjectileKind::Bullet => ("proj_bullet", 12.0f32),
-                ProjectileKind::Shell => ("proj_shell", 18.0),
-                ProjectileKind::Missile => ("proj_missile", 20.0),
-                ProjectileKind::Torpedo => ("proj_torpedo", 19.0),
-                ProjectileKind::Bomb => ("proj_bomb", 18.0),
-                ProjectileKind::Railgun => ("proj_railgun", 30.0),
-                ProjectileKind::Plasma => ("proj_plasma", 19.0),
-                ProjectileKind::Laser => ("proj_laser", 24.0),
+            let custom_sprite = registry
+                .get(p.source_def)
+                .weapons
+                .get(p.weapon_idx as usize)
+                .and_then(|w| w.projectile_sprite_key.as_deref());
+            let (default_key, base_sz) = match p.category {
+                AmmoCategory::Light => ("proj_light_bullet", 11.5f32),
+                AmmoCategory::Medium => ("proj_medium_shell", 17.5),
+                AmmoCategory::HeavyShell => ("proj_heavy_shell", 25.0),
+                AmmoCategory::HeavyRailgun => ("proj_railgun", 32.0),
+                AmmoCategory::Artillery => match p.kind {
+                    ProjectileKind::Missile => ("proj_missile", 19.5),
+                    _ => ("proj_bomb", 18.5),
+                },
+                AmmoCategory::Missile => ("proj_missile", 20.0),
+                AmmoCategory::Torpedo => ("proj_torpedo", 19.0),
+                AmmoCategory::Beam => ("proj_laser", 24.0),
             };
-            let caliber_scale = (p.visual_size[0] / 10.0).clamp(0.75, 1.55);
+            let skey = custom_sprite.unwrap_or(default_key);
+            let caliber_scale = (p.visual_size[0] / 10.0).clamp(0.75, 1.65);
             let arc_scale = 1.0 + (p.height / 160.0).min(0.45);
             let sz = base_sz * caliber_scale * arc_scale;
             if p.height > 1.0 && self.overlay_scratch.len() + 1 < MAX_SHAPES {

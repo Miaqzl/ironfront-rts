@@ -1,0 +1,16 @@
+id = "anti_ship_missile"
+display_name = "反舰/空地巡航制导导弹"
+category = "missile"
+projectile_kind = "missile"
+sprite_key = "proj_missile"
+visual_size = [12.5, 3.2]
+launch_speed = 110.0
+speed = 430.0
+accel = 460.0
+turn_rate = 8.0
+damage = 115.0
+armor_pen = 22.0
+splash_radius = 26.0
+interceptable = true
+trail_style = "missile_plume"
+impact_style = "missile_blast"

@@ -21,6 +21,7 @@ vfx_kind = "infantry_footsteps"
 
 [[weapons]]
 name = "Assault Rifle"
+ammo = "rifle_556"
 damage = 5.5
 armor_pen = 2.0
 range = 145.0

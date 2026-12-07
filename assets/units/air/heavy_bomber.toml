@@ -22,6 +22,7 @@ vfx_kind = "jet_contrail"
 
 [[weapons]]
 name = "Carpet Bomb Payload"
+ammo = "heavy_bomb"
 damage = 105.0
 armor_pen = 20.0
 range = 175.0
@@ -37,7 +38,6 @@ can_hit_sea = true
 can_hit_air = false
 turret_turn_rate = 0.0
 muzzle_offset = 12.0
-trail_effect = "shell_trail"
 
 [[attachments]]
 name = "port_wing_strobe"

@@ -1,0 +1,15 @@
+id = "mlrs_rocket"
+display_name = "227mm 多管远程曲射火箭弹"
+category = "artillery"
+projectile_kind = "missile"
+sprite_key = "proj_missile"
+visual_size = [11.5, 3.0]
+speed = 310.0
+ballistic_arc = 72.0
+inaccuracy_radius = 24.0
+damage = 72.0
+armor_pen = 12.0
+splash_radius = 42.0
+interceptable = true
+trail_style = "artillery_smoke"
+impact_style = "heavy_ordnance"

@@ -21,6 +21,7 @@ vfx_kind = "wheeled_tracks"
 
 [[weapons]]
 name = "20mm Twin Autocannon"
+ammo = "rotary_20mm"
 damage = 7.0
 armor_pen = 4.0
 range = 175.0

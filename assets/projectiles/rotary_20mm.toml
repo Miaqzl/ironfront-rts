@@ -1,0 +1,13 @@
+id = "rotary_20mm"
+display_name = "20mm 航炮/转管机炮弹"
+category = "light"
+projectile_kind = "bullet"
+sprite_key = "proj_light_bullet"
+visual_size = [7.2, 2.0]
+speed = 660.0
+damage = 22.0
+armor_pen = 7.0
+splash_radius = 0.0
+interceptable = false
+trail_style = "light_tracer"
+impact_style = "light_spark"

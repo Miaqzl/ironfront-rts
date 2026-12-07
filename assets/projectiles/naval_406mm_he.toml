@@ -1,0 +1,14 @@
+id = "naval_406mm_he"
+display_name = "406mm 战列舰重型穿甲高爆弹"
+category = "heavy_shell"
+projectile_kind = "shell"
+sprite_key = "proj_heavy_shell"
+visual_size = [16.5, 4.4]
+speed = 420.0
+ballistic_arc = 42.0
+damage = 190.0
+armor_pen = 30.0
+splash_radius = 44.0
+interceptable = true
+trail_style = "heavy_smoke"
+impact_style = "heavy_ordnance"

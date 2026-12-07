@@ -19,6 +19,7 @@ visual_size = 34.0
 
 [[weapons]]
 name = "SAM Interceptor Battery"
+ammo = "sam_missile"
 damage = 70.0
 armor_pen = 16.0
 range = 360.0
@@ -34,4 +35,3 @@ can_hit_sea = false
 can_hit_air = true
 turret_turn_rate = 5.0
 muzzle_offset = 14.0
-trail_effect = "missile_trail"

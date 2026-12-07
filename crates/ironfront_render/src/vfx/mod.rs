@@ -35,6 +35,8 @@ pub enum SpriteAnimKind {
     WaterSplash,
     MetalSparks,
     EnergyImpact,
+    Shockwave,
+    DustHit,
     SmokePuff(u8),
 }
 
@@ -70,6 +72,17 @@ impl SpriteAnimKind {
                 1 => "fx_hit_energy_1",
                 2 => "fx_hit_energy_2",
                 _ => "fx_hit_energy_3",
+            },
+            Self::Shockwave => match (p * 4.0) as usize {
+                0 => "fx_shockwave_0",
+                1 => "fx_shockwave_1",
+                2 => "fx_shockwave_2",
+                _ => "fx_shockwave_3",
+            },
+            Self::DustHit => match (p * 3.0) as usize {
+                0 => "fx_dust_hit_0",
+                1 => "fx_dust_hit_1",
+                _ => "fx_dust_hit_2",
             },
             Self::SmokePuff(v) => match v % 3 {
                 0 => "fx_smoke_0",

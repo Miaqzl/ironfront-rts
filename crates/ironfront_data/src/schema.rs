@@ -2,6 +2,7 @@ use ironfront_core::{LayerId, MovementDomain, UnitBranch};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
+use crate::ammo::{AmmoCategory, AmmoDef, ImpactStyle, TrailStyle};
 use crate::effects::{AttachmentDef, EmitterDef};
 use crate::modding::AbilityDef;
 
@@ -97,6 +98,13 @@ pub enum BarrelFireMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WeaponDef {
     pub name: String,
+    /// Optional reference to a standalone ammunition profile in `assets/projectiles/<ammo>.toml`!
+    /// Any explicit fields written on this weapon override the referenced ammo defaults.
+    #[serde(default)]
+    pub ammo: Option<String>,
+    /// High-level military ordnance classification (`light`, `medium`, `heavy_shell`, `heavy_railgun`, `artillery`, `missile`, `torpedo`, `beam`).
+    #[serde(default)]
+    pub ammo_category: Option<AmmoCategory>,
     #[serde(default)]
     pub turret_id: String,
     /// Explicit draw order for multi-turret units (higher renders on top).
@@ -138,6 +146,7 @@ pub struct WeaponDef {
     #[serde(default)]
     pub inaccuracy_radius: f32,
 
+    #[serde(default)]
     pub damage: f32,
     #[serde(default)]
     pub armor_pen: f32,
@@ -147,16 +156,41 @@ pub struct WeaponDef {
     pub burst_count: u8,
     #[serde(default)]
     pub burst_spread: f32,
+    #[serde(default)]
     pub projectile_speed: f32,
+    /// Optional cold-launch initial speed (for guided missiles that ignite & accelerate to `projectile_speed`).
+    #[serde(default)]
+    pub launch_speed: Option<f32>,
+    /// Rocket acceleration in px/s^2 from `launch_speed` up to `projectile_speed`.
+    #[serde(default)]
+    pub projectile_accel: f32,
+    /// Homing turn rate in rad/s for guided missiles & torpedoes (default 7.5).
+    #[serde(default = "default_proj_turn")]
+    pub projectile_turn_rate: f32,
     #[serde(default)]
     pub splash_radius: f32,
     #[serde(default)]
     pub projectile_kind: ProjectileKind,
+    /// Optional custom projectile sprite key (lets Modders assign any custom PNG ordnance!).
+    #[serde(default)]
+    pub projectile_sprite_key: Option<String>,
     /// Visual projectile [length, width] in world units, matched to barrel caliber!
     #[serde(default)]
     pub projectile_size: Option<[f32; 2]>,
+    /// Straight-line piercing count (0 = stops on first target; 2 = pierces through 3 units!).
+    #[serde(default)]
+    pub pierce_count: u8,
     #[serde(default)]
     pub interceptable: bool,
+    /// If true, resolves instantly as a hitscan beam instead of a traveling projectile!
+    #[serde(default)]
+    pub hitscan: bool,
+    /// Visual flight-trail generator style (auto-derived from `ammo_category` if omitted).
+    #[serde(default)]
+    pub trail_style: Option<TrailStyle>,
+    /// Layered pixel-art impact feedback style (auto-derived from `ammo_category` if omitted).
+    #[serde(default)]
+    pub impact_style: Option<ImpactStyle>,
 
     /// Target domain/layer flags (plus optional custom min/max LayerId for modders).
     #[serde(default = "default_true")]
@@ -214,6 +248,120 @@ pub struct WeaponDef {
 }
 
 impl WeaponDef {
+    /// Merge defaults from a referenced `AmmoDef` (`assets/projectiles/<ammo>.toml`) while preserving explicit weapon overrides.
+    pub fn apply_ammo_def(&mut self, ammo: &AmmoDef) {
+        if self.ammo_category.is_none() {
+            self.ammo_category = Some(ammo.category);
+        }
+        let target_kind = ammo
+            .projectile_kind
+            .unwrap_or_else(|| ammo.category.default_projectile_kind());
+        if self.projectile_kind == ProjectileKind::Bullet && target_kind != ProjectileKind::Bullet {
+            self.projectile_kind = target_kind;
+        }
+        if self.projectile_sprite_key.is_none() {
+            self.projectile_sprite_key = ammo.sprite_key.clone();
+        }
+        if self.projectile_size.is_none() {
+            self.projectile_size = ammo.visual_size;
+        }
+        if self.projectile_speed <= 0.01 {
+            self.projectile_speed = ammo.speed;
+        }
+        if self.launch_speed.is_none() {
+            self.launch_speed = ammo.launch_speed;
+        }
+        if self.projectile_accel <= 0.01 && ammo.accel > 0.0 {
+            self.projectile_accel = ammo.accel;
+        }
+        if (self.projectile_turn_rate - 7.5).abs() < 0.01 && ammo.turn_rate > 0.0 {
+            self.projectile_turn_rate = ammo.turn_rate;
+        }
+        if self.damage <= 0.01 {
+            if let Some(d) = ammo.damage {
+                self.damage = d;
+            }
+        }
+        if self.armor_pen <= 0.01 {
+            if let Some(ap) = ammo.armor_pen {
+                self.armor_pen = ap;
+            }
+        }
+        if self.shield_pierce <= 0.001 {
+            if let Some(sp) = ammo.shield_pierce {
+                self.shield_pierce = sp;
+            }
+        }
+        if self.splash_radius <= 0.01 {
+            if let Some(sr) = ammo.splash_radius {
+                self.splash_radius = sr;
+            }
+        }
+        if self.ballistic_arc <= 0.01 {
+            if let Some(ba) = ammo.ballistic_arc {
+                self.ballistic_arc = ba;
+            }
+        }
+        if self.inaccuracy_radius <= 0.01 {
+            if let Some(ir) = ammo.inaccuracy_radius {
+                self.inaccuracy_radius = ir;
+            }
+        }
+        if self.pierce_count == 0 {
+            self.pierce_count = ammo.pierce_count;
+        }
+        if !self.interceptable {
+            if let Some(ic) = ammo.interceptable {
+                self.interceptable = ic;
+            }
+        }
+        if !self.hitscan {
+            self.hitscan = ammo.hitscan;
+        }
+        if self.trail_style.is_none() {
+            self.trail_style = Some(
+                ammo.trail_style
+                    .unwrap_or_else(|| ammo.category.default_trail_style()),
+            );
+        }
+        if self.impact_style.is_none() {
+            self.impact_style = Some(
+                ammo.impact_style
+                    .unwrap_or_else(|| ammo.category.default_impact_style()),
+            );
+        }
+        if self.impact_effect.is_none() {
+            self.impact_effect = ammo.impact_effect.clone();
+        }
+        if self.sfx_impact.is_none() {
+            self.sfx_impact = ammo.sfx_impact.clone();
+        }
+    }
+
+    #[inline]
+    pub fn effective_ammo_category(&self) -> AmmoCategory {
+        self.ammo_category.unwrap_or_else(|| {
+            AmmoCategory::infer_legacy(
+                self.projectile_kind,
+                self.ballistic_arc,
+                self.damage,
+                self.splash_radius,
+            )
+        })
+    }
+
+    #[inline]
+    pub fn effective_trail_style(&self) -> TrailStyle {
+        self.trail_style
+            .unwrap_or_else(|| self.effective_ammo_category().default_trail_style())
+    }
+
+    #[inline]
+    pub fn effective_impact_style(&self) -> ImpactStyle {
+        self.impact_style
+            .unwrap_or_else(|| self.effective_ammo_category().default_impact_style())
+    }
+
     /// Resolve exact local `[forward, lateral]` muzzle point for shot index `shot_idx`,
     /// honoring custom `barrel_fire_order` (e.g. `[0, 2, 1]`).
     pub fn muzzle_for_shot(&self, shot_idx: usize) -> [f32; 2] {
@@ -240,6 +388,10 @@ impl WeaponDef {
 
 fn default_firing_arc() -> f32 {
     360.0
+}
+
+fn default_proj_turn() -> f32 {
+    7.5
 }
 
 fn default_true() -> bool {

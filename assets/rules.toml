@@ -6,12 +6,25 @@ highland_range_bonus = 0.12
 highland_sight_bonus = 0.20
 friendly_fire = false
 
+[combat.damage_vs_armor]
+# Tactical ordnance vs armor class multipliers (Moddable!)
+light         = { light = 1.25, medium = 0.90, heavy = 0.45, super_heavy = 0.30, structure = 0.35, aircraft = 1.15 }
+medium        = { light = 0.95, medium = 1.15, heavy = 1.05, super_heavy = 0.85, structure = 0.95, aircraft = 0.95 }
+heavy_shell   = { light = 0.85, medium = 1.05, heavy = 1.20, super_heavy = 1.25, structure = 1.35, aircraft = 0.65 }
+heavy_railgun = { light = 0.75, medium = 1.15, heavy = 1.35, super_heavy = 1.40, structure = 1.10, aircraft = 1.00 }
+artillery     = { light = 1.20, medium = 1.05, heavy = 0.95, super_heavy = 0.90, structure = 1.35, aircraft = 0.50 }
+missile       = { light = 0.90, medium = 1.10, heavy = 1.15, super_heavy = 1.15, structure = 1.05, aircraft = 1.30 }
+torpedo       = { light = 0.90, medium = 1.10, heavy = 1.30, super_heavy = 1.40, structure = 1.20, aircraft = 0.10 }
+beam          = { light = 1.15, medium = 1.05, heavy = 0.95, super_heavy = 0.90, structure = 0.85, aircraft = 1.25 }
+
 [veterancy]
 xp_per_kill_cost_ratio = 0.25
 rank_thresholds = [75.0, 200.0, 450.0]
 hp_bonus_per_rank = 0.12
 fire_rate_bonus_per_rank = 0.12
 regen_per_rank = 2.5
+# Moving-target lead prediction proficiency per rank [Rookie, Veteran, Elite, Heroic]
+lead_accuracy_by_rank = [0.25, 0.55, 0.80, 1.00]
 
 [economy]
 sell_refund_ratio = 0.75

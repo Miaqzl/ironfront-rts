@@ -1,0 +1,13 @@
+id = "tank_120mm_ap"
+display_name = "120mm 坦克穿甲高爆弹"
+category = "medium"
+projectile_kind = "shell"
+sprite_key = "proj_medium_shell"
+visual_size = [10.5, 2.8]
+speed = 500.0
+damage = 96.0
+armor_pen = 18.0
+splash_radius = 16.0
+interceptable = false
+trail_style = "shell_wisp"
+impact_style = "medium_he"

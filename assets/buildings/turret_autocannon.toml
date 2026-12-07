@@ -19,6 +19,7 @@ visual_size = 34.0
 
 [[weapons]]
 name = "Twin Rotary Autocannon"
+ammo = "rotary_20mm"
 damage = 10.5
 armor_pen = 5.0
 range = 245.0

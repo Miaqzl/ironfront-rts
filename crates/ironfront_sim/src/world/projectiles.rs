@@ -1,6 +1,6 @@
 use glam::Vec2;
 use ironfront_core::{angle_to_vec2, FactionId, LayerId, UnitId, MAX_FACTIONS};
-use ironfront_data::{DataRegistry, ProjectileKind, WeaponDef};
+use ironfront_data::{AmmoCategory, DataRegistry, ImpactStyle, ProjectileKind, WeaponDef};
 use rustc_hash::FxHashSet;
 
 use crate::events::{NamedEffectSlot, VfxEvent};
@@ -20,12 +20,17 @@ impl SimWorld {
         tpos: Vec2,
         barrel_cursor: u8,
         shots: u8,
+        registry: &DataRegistry,
     ) {
         let fwd = angle_to_vec2(fire_angle);
         let right = Vec2::new(-fwd.y, fwd.x);
         let target_uid = self.units.unit_id(tidx);
         let source_uid = self.units.unit_id(idx);
         let source_def = self.units.def_id[idx];
+        let src_faction = self.units.faction[idx];
+        let ammo_cat = weapon.effective_ammo_category();
+        let trail_style = weapon.effective_trail_style();
+        let impact_style = weapon.effective_impact_style();
         let proj_size = weapon
             .projectile_size
             .unwrap_or_else(|| default_caliber_size(weapon.projectile_kind));
@@ -63,6 +68,41 @@ impl SimWorld {
                 }
             }
 
+            // Instant Hitscan Energy/Laser Beam resolution!
+            if weapon.hitscan {
+                let hit_pos = if self.units.alive.get(tidx).copied().unwrap_or(false) {
+                    self.units.pos[tidx]
+                } else {
+                    tpos
+                };
+                self.apply_damage(
+                    tidx,
+                    src_faction,
+                    source_uid,
+                    weapon.damage,
+                    weapon.armor_pen,
+                    weapon.shield_pierce,
+                    ammo_cat,
+                    registry,
+                );
+                if self.vfx_events.len() < 7500 {
+                    self.vfx_events.push(VfxEvent::HitscanBeam {
+                        from: muzzle_pos,
+                        to: hit_pos,
+                        color: [0.35, 0.92, 1.0, 0.95],
+                        width: (proj_size[1] * 1.1).clamp(1.8, 4.5),
+                    });
+                    self.vfx_events.push(VfxEvent::OrdnanceImpact {
+                        pos: hit_pos,
+                        angle: (hit_pos - muzzle_pos).to_angle(),
+                        style: impact_style,
+                        radius: weapon.splash_radius.max(12.0),
+                        on_water: self.map.terrain_at_world(hit_pos).is_water(),
+                    });
+                }
+                continue;
+            }
+
             let spread = if weapon.burst_spread > 0.0 {
                 self.rng.range_f32(-weapon.burst_spread, weapon.burst_spread)
             } else {
@@ -76,21 +116,23 @@ impl SimWorld {
                 tpos
             };
             let dist = muzzle_pos.distance(aim_target).max(16.0);
-            let total_flight_time = (dist / weapon.projectile_speed.max(1.0)).max(0.05);
+            let max_speed = weapon.projectile_speed.max(20.0);
+            let init_speed = weapon.launch_speed.unwrap_or(max_speed).clamp(20.0, max_speed);
+            let total_flight_time = (dist / max_speed).max(0.05);
             let vel = if weapon.ballistic_arc > 0.0 {
                 (aim_target - muzzle_pos) / total_flight_time
             } else {
-                angle_to_vec2(fire_angle + spread) * weapon.projectile_speed
+                angle_to_vec2(fire_angle + spread) * init_speed
             };
-            let max_life = (weapon.range * 1.45 / weapon.projectile_speed.max(1.0)).min(6.0);
+            let max_life = (weapon.range * 1.55 / (max_speed * 0.75)).min(6.5);
             let life = if weapon.ballistic_arc > 0.0 {
                 total_flight_time + 0.05
             } else {
-                (total_flight_time + 0.35).min(max_life)
+                (total_flight_time + 0.45).min(max_life)
             };
             self.projectiles.push(Projectile {
                 alive: true,
-                faction: self.units.faction[idx],
+                faction: src_faction,
                 source_unit: source_uid,
                 source_def,
                 weapon_idx,
@@ -99,12 +141,20 @@ impl SimWorld {
                 vel,
                 target_pos: aim_target,
                 target_unit: target_uid,
-                speed: weapon.projectile_speed,
+                speed: init_speed,
+                max_speed,
+                accel: weapon.projectile_accel,
+                turn_rate: weapon.projectile_turn_rate.max(1.0),
                 damage: weapon.damage,
                 armor_pen: weapon.armor_pen,
                 shield_pierce: weapon.shield_pierce,
                 splash_radius: weapon.splash_radius,
                 kind: weapon.projectile_kind,
+                category: ammo_cat,
+                trail_style,
+                impact_style,
+                pierce_remaining: weapon.pierce_count,
+                last_pierced_unit: UnitId::INVALID,
                 visual_size: proj_size,
                 interceptable: weapon.interceptable,
                 can_hit_air: weapon.can_hit_air,
@@ -187,20 +237,24 @@ impl SimWorld {
     }
 
     pub(super) fn update_projectiles(&mut self, registry: &DataRegistry, dt: f32) {
-        let mut hits: Vec<(
-            Vec2,
-            FactionId,
-            UnitId,
-            ironfront_core::UnitDefId,
-            u8,
-            f32,
-            f32,
-            f32,
-            f32,
-            bool,
-            bool,
-            Option<usize>,
-        )> = Vec::new();
+        struct ProjHit {
+            pos: Vec2,
+            angle: f32,
+            src_faction: FactionId,
+            source_unit: UnitId,
+            source_def: ironfront_core::UnitDefId,
+            weapon_idx: u8,
+            damage: f32,
+            armor_pen: f32,
+            shield_pierce: f32,
+            splash: f32,
+            category: AmmoCategory,
+            impact_style: ImpactStyle,
+            can_hit_air: bool,
+            can_hit_sub: bool,
+            direct_idx: Option<usize>,
+        }
+        let mut hits: Vec<ProjHit> = Vec::new();
 
         for p in &mut self.projectiles {
             if !p.alive {
@@ -217,29 +271,44 @@ impl SimWorld {
                 if t >= 1.0 || p.life <= 0.0 {
                     p.alive = false;
                     p.height = 0.0;
-                    hits.push((
-                        p.pos,
-                        p.faction,
-                        p.source_unit,
-                        p.source_def,
-                        p.weapon_idx,
-                        p.damage,
-                        p.armor_pen,
-                        p.shield_pierce,
-                        p.splash_radius.max(18.0),
-                        p.can_hit_air,
-                        p.can_hit_submerged,
-                        None,
-                    ));
+                    hits.push(ProjHit {
+                        pos: p.pos,
+                        angle: p.vel.to_angle(),
+                        src_faction: p.faction,
+                        source_unit: p.source_unit,
+                        source_def: p.source_def,
+                        weapon_idx: p.weapon_idx,
+                        damage: p.damage,
+                        armor_pen: p.armor_pen,
+                        shield_pierce: p.shield_pierce,
+                        splash: p.splash_radius.max(18.0),
+                        category: p.category,
+                        impact_style: p.impact_style,
+                        can_hit_air: p.can_hit_air,
+                        can_hit_sub: p.can_hit_submerged,
+                        direct_idx: None,
+                    });
                 }
                 continue;
             }
 
-            if matches!(p.kind, ProjectileKind::Missile | ProjectileKind::Torpedo) {
+            // Smooth cold-launch -> rocket motor ignition acceleration curve (Missiles & Torpedoes!)
+            if p.accel > 0.0 && p.max_speed > p.speed {
+                p.speed = (p.speed + p.accel * dt).min(p.max_speed);
+                let dir = p.vel.normalize_or_zero();
+                if dir.length_squared() > 0.01 {
+                    p.vel = dir * p.speed;
+                }
+            }
+
+            if p.category.is_guided()
+                || matches!(p.kind, ProjectileKind::Missile | ProjectileKind::Torpedo)
+            {
                 if let Some(tidx) = self.units.resolve(p.target_unit) {
                     p.target_pos = self.units.pos[tidx];
                     let desired = (p.target_pos - p.pos).normalize_or_zero() * p.speed;
-                    p.vel = p.vel.lerp(desired, (dt * 7.5).min(1.0)).normalize_or_zero() * p.speed;
+                    let turn = (dt * p.turn_rate.max(2.0)).min(1.0);
+                    p.vel = p.vel.lerp(desired, turn).normalize_or_zero() * p.speed;
                 }
             }
 
@@ -248,12 +317,15 @@ impl SimWorld {
             // Continuous swept segment-to-circle hit detection (prevents high-speed Railgun/Bullet tunneling!)
             let mut hit_unit: Option<usize> = None;
             if let Some(tidx) = self.units.resolve(p.target_unit) {
-                let tr = registry.get(self.units.def_id[tidx]).radius + 6.0;
-                if dist_sq_point_to_segment(p.prev_pos, p.pos, self.units.pos[tidx]) <= tr * tr {
-                    hit_unit = Some(tidx);
+                if self.units.unit_id(tidx) != p.last_pierced_unit {
+                    let tr = registry.get(self.units.def_id[tidx]).radius + 6.0;
+                    if dist_sq_point_to_segment(p.prev_pos, p.pos, self.units.pos[tidx]) <= tr * tr
+                    {
+                        hit_unit = Some(tidx);
+                    }
                 }
             }
-            // If locked target died or dodged, allow non-splash shells/lasers to strike enemy units blocking their flight path!
+            // If locked target died/dodged OR projectile is piercing straight through a column, check enemies along segment!
             if hit_unit.is_none() {
                 let mid = (p.prev_pos + p.pos) * 0.5;
                 let seg_r = p.prev_pos.distance(p.pos) * 0.5 + 24.0;
@@ -262,10 +334,11 @@ impl SimWorld {
                 let p_cur = p.pos;
                 let p_air = p.can_hit_air;
                 let p_sub = p.can_hit_submerged;
+                let p_last = p.last_pierced_unit;
                 let mut best_d2 = f32::MAX;
                 self.unit_grid.query_radius(mid, seg_r, |uidx| {
                     let i = uidx as usize;
-                    if !self.units.alive[i] {
+                    if !self.units.alive[i] || self.units.unit_id(i) == p_last {
                         return;
                     }
                     let u_fac = self.units.faction[i];
@@ -290,122 +363,141 @@ impl SimWorld {
                 });
             }
 
-            if hit_unit.is_some() || p.life <= 0.0 {
+            if let Some(hidx) = hit_unit {
+                let hit_pos = self.units.pos[hidx];
+                hits.push(ProjHit {
+                    pos: hit_pos,
+                    angle: p.vel.to_angle(),
+                    src_faction: p.faction,
+                    source_unit: p.source_unit,
+                    source_def: p.source_def,
+                    weapon_idx: p.weapon_idx,
+                    damage: p.damage,
+                    armor_pen: p.armor_pen,
+                    shield_pierce: p.shield_pierce,
+                    splash: p.splash_radius,
+                    category: p.category,
+                    impact_style: p.impact_style,
+                    can_hit_air: p.can_hit_air,
+                    can_hit_sub: p.can_hit_submerged,
+                    direct_idx: Some(hidx),
+                });
+                // Multi-target piercing (e.g. Heavy Railgun skewers straight through a column of tanks!)
+                if p.pierce_remaining > 0 {
+                    p.pierce_remaining -= 1;
+                    p.last_pierced_unit = self.units.unit_id(hidx);
+                    p.target_unit = UnitId::INVALID;
+                    p.damage *= 0.82;
+                } else {
+                    p.alive = false;
+                }
+            } else if p.life <= 0.0 {
                 p.alive = false;
-                hits.push((
-                    p.pos,
-                    p.faction,
-                    p.source_unit,
-                    p.source_def,
-                    p.weapon_idx,
-                    p.damage,
-                    p.armor_pen,
-                    p.shield_pierce,
-                    p.splash_radius,
-                    p.can_hit_air,
-                    p.can_hit_submerged,
-                    hit_unit,
-                ));
+                if p.splash_radius > 1.0 {
+                    hits.push(ProjHit {
+                        pos: p.pos,
+                        angle: p.vel.to_angle(),
+                        src_faction: p.faction,
+                        source_unit: p.source_unit,
+                        source_def: p.source_def,
+                        weapon_idx: p.weapon_idx,
+                        damage: p.damage,
+                        armor_pen: p.armor_pen,
+                        shield_pierce: p.shield_pierce,
+                        splash: p.splash_radius,
+                        category: p.category,
+                        impact_style: p.impact_style,
+                        can_hit_air: p.can_hit_air,
+                        can_hit_sub: p.can_hit_submerged,
+                        direct_idx: None,
+                    });
+                }
             }
         }
 
-        for (
-            pos,
-            src_faction,
-            source_unit,
-            source_def,
-            weapon_idx,
-            damage,
-            armor_pen,
-            shield_pierce,
-            splash,
-            can_hit_air,
-            can_hit_sub,
-            direct_idx,
-        ) in hits
-        {
-            if let Some(w) = registry.get(source_def).weapons.get(weapon_idx as usize) {
+        for h in hits {
+            if let Some(w) = registry.get(h.source_def).weapons.get(h.weapon_idx as usize) {
                 if self.vfx_events.len() < 8000 {
                     if w.impact_effect.is_some() {
                         self.vfx_events.push(VfxEvent::NamedEffect {
-                            pos,
-                            angle: 0.0,
-                            def_id: source_def,
-                            weapon_idx,
+                            pos: h.pos,
+                            angle: h.angle,
+                            def_id: h.source_def,
+                            weapon_idx: h.weapon_idx,
                             slot: NamedEffectSlot::Impact,
                             scale: 1.0,
                         });
                     }
                     if w.sfx_impact.is_some() {
                         self.vfx_events.push(VfxEvent::CustomSfx {
-                            pos,
-                            def_id: source_def,
-                            weapon_idx,
+                            pos: h.pos,
+                            def_id: h.source_def,
+                            weapon_idx: h.weapon_idx,
                             is_death: false,
                         });
                     }
                 }
             }
-            if splash > 1.0 {
+            let on_water = self.map.terrain_at_world(h.pos).is_water();
+            if h.splash > 1.0 {
                 let mut victims = Vec::new();
-                self.unit_grid.query_radius(pos, splash, |uidx| {
+                self.unit_grid.query_radius(h.pos, h.splash, |uidx| {
                     let i = uidx as usize;
                     if self.units.alive[i]
                         && (registry.rules.combat.friendly_fire
-                            || self.is_enemy(self.units.faction[i], src_faction))
+                            || self.is_enemy(self.units.faction[i], h.src_faction))
                     {
                         let d = registry.get(self.units.def_id[i]);
                         let eff_layer = self.units.effective_layer(i, d);
                         let is_airborne = eff_layer >= LayerId::LOW_AIR;
-                        if (!is_airborne || can_hit_air)
-                            && (!d.is_submersible || can_hit_sub)
-                            && self.units.pos[i].distance(pos) <= splash + d.radius
+                        if (!is_airborne || h.can_hit_air)
+                            && (!d.is_submersible || h.can_hit_sub)
+                            && self.units.pos[i].distance(h.pos) <= h.splash + d.radius
                         {
                             victims.push(i);
                         }
                     }
                 });
                 for v in victims {
-                    let dist = self.units.pos[v].distance(pos);
-                    let falloff = (1.0 - (dist / (splash + 12.0)).clamp(0.0, 0.7)).max(0.3);
+                    let dist = self.units.pos[v].distance(h.pos);
+                    let falloff = (1.0 - (dist / (h.splash + 12.0)).clamp(0.0, 0.7)).max(0.3);
                     self.apply_damage(
                         v,
-                        src_faction,
-                        source_unit,
-                        damage * falloff,
-                        armor_pen,
-                        shield_pierce,
+                        h.src_faction,
+                        h.source_unit,
+                        h.damage * falloff,
+                        h.armor_pen,
+                        h.shield_pierce,
+                        h.category,
                         registry,
                     );
                 }
                 if self.vfx_events.len() < 8000 {
-                    let on_water = self.map.terrain_at_world(pos).is_water();
-                    self.vfx_events.push(VfxEvent::Explosion {
-                        pos,
-                        radius: splash,
+                    self.vfx_events.push(VfxEvent::OrdnanceImpact {
+                        pos: h.pos,
+                        angle: h.angle,
+                        style: h.impact_style,
+                        radius: h.splash,
                         on_water,
                     });
                 }
-            } else if let Some(v) = direct_idx {
+            } else if let Some(v) = h.direct_idx {
                 self.apply_damage(
                     v,
-                    src_faction,
-                    source_unit,
-                    damage,
-                    armor_pen,
-                    shield_pierce,
+                    h.src_faction,
+                    h.source_unit,
+                    h.damage,
+                    h.armor_pen,
+                    h.shield_pierce,
+                    h.category,
                     registry,
                 );
                 if self.vfx_events.len() < 8000 {
-                    let on_water = self.map.terrain_at_world(pos).is_water();
-                    let pkind = registry
-                        .get(source_def)
-                        .weapons
-                        .get(weapon_idx as usize)
-                        .map_or(ironfront_data::ProjectileKind::Bullet, |w| w.projectile_kind);
-                    self.vfx_events.push(VfxEvent::HitImpact {
-                        pos,
-                        kind: pkind,
+                    self.vfx_events.push(VfxEvent::OrdnanceImpact {
+                        pos: h.pos,
+                        angle: h.angle,
+                        style: h.impact_style,
+                        radius: 14.0,
                         on_water,
                     });
                 }
@@ -424,6 +516,7 @@ impl SimWorld {
         raw_damage: f32,
         armor_pen: f32,
         shield_pierce: f32,
+        ammo_category: AmmoCategory,
         registry: &DataRegistry,
     ) {
         if !self.units.alive[target_idx] {
@@ -431,9 +524,16 @@ impl SimWorld {
         }
         let target_faction = self.units.faction[target_idx];
         let target_pos = self.units.pos[target_idx];
+        let target_armor_class = registry.get(self.units.def_id[target_idx]).armor_class;
+        let class_mult = registry
+            .rules
+            .combat
+            .damage_vs_armor
+            .multiplier(ammo_category, target_armor_class);
+        let scaled_damage = raw_damage * class_mult;
         let pierce_frac = shield_pierce.clamp(0.0, 1.0);
-        let piercing_dmg = raw_damage * pierce_frac;
-        let mut shieldable = raw_damage - piercing_dmg;
+        let piercing_dmg = scaled_damage * pierce_frac;
+        let mut shieldable = scaled_damage - piercing_dmg;
         let mut total_dealt = 0.0f32;
 
         if shieldable > 0.01 {
@@ -659,6 +759,7 @@ impl SimWorld {
                 damage * falloff,
                 armor_pen,
                 0.0,
+                AmmoCategory::Artillery,
                 registry,
             );
         }

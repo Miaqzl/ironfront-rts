@@ -1,0 +1,15 @@
+id = "railgun_slug"
+display_name = "电磁轨道超高速穿甲弹"
+category = "heavy_railgun"
+projectile_kind = "railgun"
+sprite_key = "proj_railgun"
+visual_size = [24.0, 3.4]
+speed = 1150.0
+damage = 220.0
+armor_pen = 45.0
+shield_pierce = 0.45
+splash_radius = 0.0
+pierce_count = 2
+interceptable = false
+trail_style = "railgun_ion"
+impact_style = "railgun_arc"

@@ -1,0 +1,16 @@
+id = "heavy_torpedo"
+display_name = "533mm 重型线导鱼雷"
+category = "torpedo"
+projectile_kind = "torpedo"
+sprite_key = "proj_torpedo"
+visual_size = [12.0, 3.0]
+launch_speed = 95.0
+speed = 230.0
+accel = 180.0
+turn_rate = 5.5
+damage = 165.0
+armor_pen = 32.0
+splash_radius = 24.0
+interceptable = false
+trail_style = "torpedo_bubbles"
+impact_style = "torpedo_geyser"

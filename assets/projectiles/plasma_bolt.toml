@@ -1,0 +1,13 @@
+id = "plasma_bolt"
+display_name = "高能重型等离子弹"
+category = "heavy_shell"
+projectile_kind = "plasma"
+sprite_key = "proj_plasma"
+visual_size = [11.0, 4.4]
+speed = 480.0
+damage = 90.0
+armor_pen = 22.0
+splash_radius = 24.0
+interceptable = false
+trail_style = "shell_wisp"
+impact_style = "heavy_ordnance"

@@ -1,0 +1,16 @@
+id = "sam_missile"
+display_name = "中程防空制导导弹 (SAM)"
+category = "missile"
+projectile_kind = "missile"
+sprite_key = "proj_missile"
+visual_size = [11.0, 2.8]
+launch_speed = 135.0
+speed = 540.0
+accel = 620.0
+turn_rate = 10.5
+damage = 78.0
+armor_pen = 14.0
+splash_radius = 18.0
+interceptable = true
+trail_style = "missile_plume"
+impact_style = "missile_blast"

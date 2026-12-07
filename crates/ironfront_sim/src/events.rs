@@ -1,6 +1,6 @@
 use glam::Vec2;
 use ironfront_core::{FactionId, TerrainType, UnitDefId};
-use ironfront_data::{MovementVfxKind, ProjectileKind};
+use ironfront_data::{ImpactStyle, MovementVfxKind, ProjectileKind};
 
 /// Tactical battlefield alert category displayed in the HUD event log & pulsing minimap radar pings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +84,21 @@ pub enum VfxEvent {
         pos: Vec2,
         kind: ProjectileKind,
         on_water: bool,
+    },
+    /// Layered caliber-specific pixel-art impact burst (LightSpark / MediumHe / HeavyOrdnance / RailgunArc / MissileBlast / TorpedoGeyser / BeamBurn).
+    OrdnanceImpact {
+        pos: Vec2,
+        angle: f32,
+        style: ImpactStyle,
+        radius: f32,
+        on_water: bool,
+    },
+    /// Instant hitscan laser / focused energy beam from muzzle straight to target contact point.
+    HitscanBeam {
+        from: Vec2,
+        to: Vec2,
+        color: [f32; 4],
+        width: f32,
     },
     /// Engineer construction (gold) or repair (emerald-cyan) nano-beam.
     NanoBeam {

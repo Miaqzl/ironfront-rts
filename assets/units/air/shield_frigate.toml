@@ -35,6 +35,7 @@ beam_color = [0.45, 0.90, 1.0, 1.0]
 
 [[weapons]]
 name = "Pulse Defense Laser"
+ammo = "laser_beam"
 damage = 32.0
 armor_pen = 12.0
 range = 230.0

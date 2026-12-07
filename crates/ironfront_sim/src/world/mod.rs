@@ -13,7 +13,10 @@ use ironfront_core::{
     ElevationTier, FactionId, FastRng, FlightState, MapGenConfig, MapPreset, MovementDomain,
     SimCommand, StartingForcePreset, UnitDefId, UnitId, MAX_FACTIONS, MAX_RESOURCES,
 };
-use ironfront_data::{DataRegistry, ProjectileKind, ResourceKind, UnitDef, VictoryMode};
+use ironfront_data::{
+    AmmoCategory, DataRegistry, ImpactStyle, ProjectileKind, ResourceKind, TrailStyle, UnitDef,
+    VictoryMode,
+};
 use rhai::Dynamic;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -44,11 +47,27 @@ pub struct Projectile {
     pub target_pos: Vec2,
     pub target_unit: UnitId,
     pub speed: f32,
+    #[serde(default)]
+    pub max_speed: f32,
+    #[serde(default)]
+    pub accel: f32,
+    #[serde(default = "default_proj_turn_rate")]
+    pub turn_rate: f32,
     pub damage: f32,
     pub armor_pen: f32,
     pub shield_pierce: f32,
     pub splash_radius: f32,
     pub kind: ProjectileKind,
+    #[serde(default)]
+    pub category: AmmoCategory,
+    #[serde(default)]
+    pub trail_style: TrailStyle,
+    #[serde(default)]
+    pub impact_style: ImpactStyle,
+    #[serde(default)]
+    pub pierce_remaining: u8,
+    #[serde(default)]
+    pub last_pierced_unit: UnitId,
     pub visual_size: [f32; 2],
     pub interceptable: bool,
     pub can_hit_air: bool,
@@ -58,6 +77,10 @@ pub struct Projectile {
     pub elapsed_flight: f32,
     pub height: f32,
     pub life: f32,
+}
+
+fn default_proj_turn_rate() -> f32 {
+    7.5
 }
 
 #[derive(Debug, Clone, Copy, Default)]

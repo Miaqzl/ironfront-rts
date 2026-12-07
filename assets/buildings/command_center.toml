@@ -31,6 +31,7 @@ beam_color = [0.3, 0.95, 1.0, 1.0]
 
 [[weapons]]
 name = "HQ Defense Laser"
+ammo = "laser_beam"
 damage = 42.0
 armor_pen = 14.0
 range = 275.0

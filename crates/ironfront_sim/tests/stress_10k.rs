@@ -753,11 +753,19 @@ fn verify_v1_1_1_core_logic_bugfixes_and_anti_cheat() {
             target_pos: Vec2::new(1000.0, 1000.0),
             target_unit: ironfront_core::UnitId::INVALID,
             speed: 120.0,
+            max_speed: 120.0,
+            accel: 0.0,
+            turn_rate: 7.5,
             damage: 50.0,
             armor_pen: 0.0,
             shield_pierce: 0.0,
             splash_radius: 0.0,
             kind: ironfront_data::ProjectileKind::Missile,
+            category: ironfront_data::AmmoCategory::Missile,
+            trail_style: ironfront_data::TrailStyle::MissilePlume,
+            impact_style: ironfront_data::ImpactStyle::MissileBlast,
+            pierce_remaining: 0,
+            last_pierced_unit: ironfront_core::UnitId::INVALID,
             visual_size: [10.0, 3.0],
             interceptable: true,
             can_hit_air: false,
@@ -790,11 +798,19 @@ fn verify_v1_1_1_core_logic_bugfixes_and_anti_cheat() {
         target_pos: Vec2::new(1525.0, 1500.0),
         target_unit: target_inf,
         speed: 1500.0,
+        max_speed: 1500.0,
+        accel: 0.0,
+        turn_rate: 7.5,
         damage: 40.0,
         armor_pen: 10.0,
         shield_pierce: 0.0,
         splash_radius: 0.0,
         kind: ironfront_data::ProjectileKind::Railgun,
+        category: ironfront_data::AmmoCategory::HeavyRailgun,
+        trail_style: ironfront_data::TrailStyle::RailgunIon,
+        impact_style: ironfront_data::ImpactStyle::RailgunArc,
+        pierce_remaining: 0,
+        last_pierced_unit: ironfront_core::UnitId::INVALID,
         visual_size: [20.0, 3.0],
         interceptable: false,
         can_hit_air: false,
@@ -829,5 +845,196 @@ fn verify_v1_1_1_core_logic_bugfixes_and_anti_cheat() {
         world.units.order[attacker.index as usize],
         ironfront_sim::OrderKind::Idle,
         "Unit with AttackTarget on dead enemy must revert cleanly to Idle"
+    );
+}
+
+#[test]
+fn verify_v1_2_ordnance_categories_leading_and_piercing() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("load assets");
+
+    // 1. Standalone Ammo Catalog loaded & inherited across official units!
+    assert!(
+        registry.ammo_count() >= 15,
+        "Expected >= 15 standalone ammo defs in assets/projectiles/, got {}",
+        registry.ammo_count()
+    );
+    let trooper_id = registry.find_id("shock_trooper").unwrap();
+    let mbt_id = registry.find_id("main_battle_tank").unwrap();
+    let railgun_id = registry.find_id("turret_railgun").unwrap();
+    let sam_id = registry.find_id("turret_sam").unwrap();
+    let cc_id = registry.find_id("command_center").unwrap();
+    let interceptor_id = registry.find_id("interceptor").unwrap();
+    let buggy_id = registry.find_id("scout_buggy").unwrap();
+
+    assert_eq!(
+        registry.get(trooper_id).weapons[0].effective_ammo_category(),
+        ironfront_data::AmmoCategory::Light
+    );
+    assert_eq!(
+        registry.get(mbt_id).weapons[0].effective_ammo_category(),
+        ironfront_data::AmmoCategory::Medium
+    );
+    assert_eq!(
+        registry.get(railgun_id).weapons[0].effective_ammo_category(),
+        ironfront_data::AmmoCategory::HeavyRailgun
+    );
+    assert!(
+        registry.get(railgun_id).weapons[0].pierce_count >= 2,
+        "Railgun turret must inherit pierce_count >= 2 from railgun_slug.toml"
+    );
+    assert!(
+        registry.get(cc_id).weapons[0].hitscan,
+        "Command Center defense laser must inherit hitscan=true from laser_beam.toml"
+    );
+
+    // 2. Tactical AmmoCategory x ArmorClass Damage Matrix
+    let matrix = &registry.rules.combat.damage_vs_armor;
+    let light_vs_heavy = matrix.multiplier(
+        ironfront_data::AmmoCategory::Light,
+        ironfront_data::ArmorClass::Heavy,
+    );
+    let rail_vs_heavy = matrix.multiplier(
+        ironfront_data::AmmoCategory::HeavyRailgun,
+        ironfront_data::ArmorClass::Heavy,
+    );
+    assert!(
+        light_vs_heavy < 0.6 && rail_vs_heavy > 1.2,
+        "Expected Light vs Heavy ({light_vs_heavy}) < 0.6 and HeavyRailgun vs Heavy ({rail_vs_heavy}) > 1.2"
+    );
+
+    // 3. Veterancy-scaled Target Leading (Rank 3 leads moving target much further ahead than Rank 0!)
+    let mut world = SimWorld::new(96, 96, 1202);
+    world.map.tiles.fill(ironfront_core::TerrainType::Grass);
+    world.set_bot(FactionId::ENEMY, None);
+    let rookie = world.units.spawn(mbt_id, &registry, FactionId::PLAYER, Vec2::new(600.0, 600.0), 0.0);
+    let veteran = world.units.spawn(mbt_id, &registry, FactionId::PLAYER, Vec2::new(600.0, 900.0), 0.0);
+    world.units.rank[rookie.index as usize] = 0;
+    world.units.rank[veteran.index as usize] = 3;
+    // Fast laterally moving targets (north-to-south at full buggy speed in +Y)
+    let tgt_r = world.units.spawn(buggy_id, &registry, FactionId::ENEMY, Vec2::new(780.0, 600.0), std::f32::consts::FRAC_PI_2);
+    let tgt_v = world.units.spawn(buggy_id, &registry, FactionId::ENEMY, Vec2::new(780.0, 900.0), std::f32::consts::FRAC_PI_2);
+    world.apply_commands(
+        &[
+            SimCommand::Move {
+                faction: FactionId::ENEMY,
+                units: vec![tgt_r],
+                target: Vec2::new(780.0, 1800.0),
+                attack_move: false,
+            },
+            SimCommand::Move {
+                faction: FactionId::ENEMY,
+                units: vec![tgt_v],
+                target: Vec2::new(780.0, 2100.0),
+                attack_move: false,
+            },
+        ],
+        &registry,
+    );
+    world.units.vel[tgt_r.index as usize] = Vec2::new(0.0, 120.0);
+    world.units.vel[tgt_v.index as usize] = Vec2::new(0.0, 120.0);
+    // Pre-slew turrets to 0.15 rad so both can reach their exact desired lead angle within 1 tick
+    world.units.turret_angle[rookie.index as usize] = 0.15;
+    world.units.turret_angle[veteran.index as usize] = 0.15;
+    world.step(&registry, 1.0 / 30.0);
+    let mut rookie_vy = None;
+    let mut veteran_vy = None;
+    for p in &world.projectiles {
+        if p.source_unit == rookie {
+            rookie_vy = Some(p.vel.y);
+        } else if p.source_unit == veteran {
+            veteran_vy = Some(p.vel.y);
+        }
+    }
+    let r_vy = rookie_vy.expect("Rookie tank should have fired");
+    let v_vy = veteran_vy.expect("Veteran Rank-3 tank should have fired");
+    assert!(
+        v_vy > r_vy * 3.0 && r_vy > 10.0,
+        "Rank 3 veteran must lead moving target far more accurately than Rank 0 rookie (r_vy={r_vy:.2}, v_vy={v_vy:.2})"
+    );
+
+    // 4. Heavy Railgun Multi-Target Piercing: 1 slug pierces TWO lined-up enemy tanks!
+    let mut world_p = SimWorld::new(96, 96, 1203);
+    world_p.map.tiles.fill(ironfront_core::TerrainType::Grass);
+    world_p.set_bot(FactionId::ENEMY, None);
+    let t1 = world_p.units.spawn(mbt_id, &registry, FactionId::ENEMY, Vec2::new(1050.0, 1000.0), 0.0);
+    let t2 = world_p.units.spawn(mbt_id, &registry, FactionId::ENEMY, Vec2::new(1110.0, 1000.0), 0.0);
+    let hp1_pre = world_p.units.hp[t1.index as usize];
+    let hp2_pre = world_p.units.hp[t2.index as usize];
+    world_p.projectiles.push(ironfront_sim::Projectile {
+        alive: true,
+        faction: FactionId::PLAYER,
+        source_unit: ironfront_core::UnitId::INVALID,
+        source_def: railgun_id,
+        weapon_idx: 0,
+        pos: Vec2::new(1000.0, 1000.0),
+        prev_pos: Vec2::new(1000.0, 1000.0),
+        vel: Vec2::new(1150.0, 0.0),
+        target_pos: Vec2::new(1200.0, 1000.0),
+        target_unit: t1,
+        speed: 1150.0,
+        max_speed: 1150.0,
+        accel: 0.0,
+        turn_rate: 7.5,
+        damage: 140.0,
+        armor_pen: 40.0,
+        shield_pierce: 0.45,
+        splash_radius: 0.0,
+        kind: ironfront_data::ProjectileKind::Railgun,
+        category: ironfront_data::AmmoCategory::HeavyRailgun,
+        trail_style: ironfront_data::TrailStyle::RailgunIon,
+        impact_style: ironfront_data::ImpactStyle::RailgunArc,
+        pierce_remaining: 2,
+        last_pierced_unit: ironfront_core::UnitId::INVALID,
+        visual_size: [24.0, 3.4],
+        interceptable: false,
+        can_hit_air: false,
+        can_hit_submerged: false,
+        ballistic_arc: 0.0,
+        total_flight_time: 0.5,
+        elapsed_flight: 0.0,
+        height: 0.0,
+        life: 0.5,
+    });
+    for _ in 0..8 {
+        world_p.step(&registry, 1.0 / 30.0);
+    }
+    assert!(
+        world_p.units.hp[t1.index as usize] < hp1_pre
+            && world_p.units.hp[t2.index as usize] < hp2_pre,
+        "Single piercing railgun slug must damage BOTH lined-up tanks! (hp1: {}->{}, hp2: {}->{})",
+        hp1_pre,
+        world_p.units.hp[t1.index as usize],
+        hp2_pre,
+        world_p.units.hp[t2.index as usize]
+    );
+
+    // 5. Cold-launch Missile Acceleration: SAM missile starts slow (~135) and accelerates smoothly!
+    let mut world_m = SimWorld::new(96, 96, 1204);
+    world_m.map.tiles.fill(ironfront_core::TerrainType::Grass);
+    world_m.set_bot(FactionId::ENEMY, None);
+    let sam = world_m.units.spawn(sam_id, &registry, FactionId::PLAYER, Vec2::new(800.0, 800.0), 0.0);
+    let jet = world_m.units.spawn(interceptor_id, &registry, FactionId::ENEMY, Vec2::new(1080.0, 800.0), 0.0);
+    world_m.units.altitude[jet.index as usize] = 45.0; // Airborne jet!
+    world_m.units.turret_angle[sam.index as usize] = 0.0;
+    world_m.step(&registry, 1.0 / 30.0);
+    let initial_speed = world_m
+        .projectiles
+        .iter()
+        .find(|p| p.source_unit == sam)
+        .expect("SAM turret should fire missile")
+        .speed;
+    for _ in 0..10 {
+        world_m.step(&registry, 1.0 / 30.0);
+    }
+    let boosted_speed = world_m
+        .projectiles
+        .iter()
+        .find(|p| p.source_unit == sam)
+        .map(|p| p.speed)
+        .unwrap_or(0.0);
+    assert!(
+        initial_speed < 200.0 && boosted_speed > initial_speed + 100.0,
+        "SAM missile must cold-launch slow ({initial_speed:.1}) and accelerate mid-flight ({boosted_speed:.1})"
     );
 }

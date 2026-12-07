@@ -22,6 +22,7 @@ vfx_kind = "naval_heavy_wake"
 # Forward Triple 406mm Main Turret (mounted on foredeck barbette, staggered alternating fire!)
 [[weapons]]
 name = "Forward Triple 406mm"
+ammo = "naval_406mm_he"
 turret_id = "main_front"
 render_order = 2
 mount_offset = [16.0, 0.0]
@@ -52,11 +53,11 @@ muzzle_flash_scale = 1.55
 recoil_distance = 5.5
 recoil_recover_speed = 10.0
 hull_kick = 1.4
-trail_effect = "shell_trail"
 
 # Rear Triple 406mm Main Turret (mounted on stern barbette, independent targeting!)
 [[weapons]]
 name = "Rear Triple 406mm"
+ammo = "naval_406mm_he"
 turret_id = "main_rear"
 render_order = 2
 mount_offset = [-15.0, 0.0]
@@ -87,11 +88,11 @@ muzzle_flash_scale = 1.55
 recoil_distance = 5.5
 recoil_recover_speed = 10.0
 hull_kick = 1.4
-trail_effect = "shell_trail"
 
 # Independent Midship Anti-Air Autocannon Turret (sits on top of bridge, targets aircraft!)
 [[weapons]]
 name = "Deck AA Battery"
+ammo = "rotary_20mm"
 turret_id = "aa_top"
 render_order = 3
 mount_offset = [0.0, 0.0]

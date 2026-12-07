@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
+use crate::ammo::DamageVsArmorMatrix;
+
 // ============================================================================
 // 1. MOD MANIFEST & MULTI-MOD LOAD ORDER (`mods/<folder>/mod.toml`)
 // ============================================================================
@@ -162,6 +164,9 @@ pub struct CombatRules {
     pub highland_sight_bonus: f32,
     #[serde(default)]
     pub friendly_fire: bool,
+    /// Tactical `AmmoCategory x ArmorClass` damage multiplier matrix!
+    #[serde(default)]
+    pub damage_vs_armor: DamageVsArmorMatrix,
 }
 
 impl Default for CombatRules {
@@ -171,6 +176,7 @@ impl Default for CombatRules {
             highland_range_bonus: 0.12,
             highland_sight_bonus: 0.20,
             friendly_fire: false,
+            damage_vs_armor: DamageVsArmorMatrix::default(),
         }
     }
 }
@@ -187,6 +193,10 @@ pub struct VeterancyRules {
     pub fire_rate_bonus_per_rank: f32,
     #[serde(default = "default_rank_regen")]
     pub regen_per_rank: f32,
+    /// Predictive target-leading accuracy by veterancy rank `[Rank 0, Rank 1, Rank 2, Rank 3]` (0.0..=1.0).
+    /// Higher-rank crews lead moving targets much more accurately!
+    #[serde(default = "default_lead_accuracy")]
+    pub lead_accuracy_by_rank: [f32; 4],
 }
 
 impl Default for VeterancyRules {
@@ -197,6 +207,7 @@ impl Default for VeterancyRules {
             hp_bonus_per_rank: 0.12,
             fire_rate_bonus_per_rank: 0.12,
             regen_per_rank: 2.5,
+            lead_accuracy_by_rank: default_lead_accuracy(),
         }
     }
 }
@@ -318,6 +329,9 @@ fn default_xp_ratio() -> f32 {
 }
 fn default_rank_thresholds() -> [f32; 3] {
     [75.0, 200.0, 450.0]
+}
+fn default_lead_accuracy() -> [f32; 4] {
+    [0.25, 0.55, 0.80, 1.00]
 }
 fn default_rank_hp_bonus() -> f32 {
     0.12

@@ -32,6 +32,8 @@ beam_color = [0.25, 0.92, 1.0, 1.0]
 
 [[weapons]]
 name = "Naval Railgun"
+ammo = "railgun_slug"
+pierce_count = 1
 turret_id = "main_railgun"
 render_order = 2
 mount_offset = [5.0, 0.0]

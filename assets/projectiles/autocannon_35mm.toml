@@ -1,0 +1,13 @@
+id = "autocannon_35mm"
+display_name = "35mm 速射穿甲炮弹"
+category = "medium"
+projectile_kind = "shell"
+sprite_key = "proj_medium_shell"
+visual_size = [8.5, 2.3]
+speed = 560.0
+damage = 34.0
+armor_pen = 10.0
+splash_radius = 10.0
+interceptable = false
+trail_style = "shell_wisp"
+impact_style = "medium_he"

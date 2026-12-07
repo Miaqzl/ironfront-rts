@@ -33,6 +33,7 @@ vfx_kind = "wheeled_tracks"
 
 [[weapons]]
 name = "Self-Defense MG"
+ammo = "rifle_556"
 damage = 6.0
 armor_pen = 1.0
 range = 120.0

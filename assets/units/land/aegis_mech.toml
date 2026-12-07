@@ -32,6 +32,7 @@ beam_color = [0.3, 0.95, 1.0, 1.0]
 
 [[weapons]]
 name = "Twin Plasma Cannon"
+ammo = "plasma_bolt"
 damage = 96.0
 armor_pen = 24.0
 range = 275.0

@@ -24,6 +24,7 @@ vfx_kind = "rotor_wash"
 
 [[weapons]]
 name = "Hellfire Rockets"
+ammo = "anti_ship_missile"
 damage = 42.0
 armor_pen = 16.0
 range = 225.0
@@ -39,7 +40,6 @@ can_hit_sea = true
 can_hit_air = true
 turret_turn_rate = 0.0
 muzzle_offset = 14.0
-trail_effect = "missile_trail"
 
 # ── 翼尖红绿航行灯 & 尾梁白闪灯 + 战损黑烟 ──
 [[attachments]]

@@ -34,6 +34,7 @@ beam_color = [1.0, 0.55, 0.25, 1.0]
 
 [[weapons]]
 name = "Heavy Sky Broadside"
+ammo = "plasma_bolt"
 turret_id = "dorsal_turret"
 render_order = 2
 mount_offset = [4.0, 0.0]

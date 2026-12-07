@@ -8,9 +8,9 @@ use crate::modding::{
     discover_mods, merge_toml_values, GameRules, ModManifest, ModScriptDef, ResourceDef,
     ResourcesFile, UiPanelDef, UiThemeConfig,
 };
-use crate::{EffectTemplate, UnitDef};
+use crate::{AmmoDef, EffectTemplate, UnitDef};
 
-/// Immutable runtime registry of all unit, building, VFX, rules, multi-resource, UI, and script definitions.
+/// Immutable runtime registry of all unit, building, projectile/ammo, VFX, rules, multi-resource, UI, and script definitions.
 /// Supports layered multi-mod overlays with partial TOML patching!
 #[derive(Debug, Default)]
 pub struct DataRegistry {
@@ -18,6 +18,8 @@ pub struct DataRegistry {
     by_name: FxHashMap<String, UnitDefId>,
     /// Resolved production indices (parallel to `defs[i].can_produce`).
     resolved_production: Vec<Vec<UnitDefId>>,
+    /// Standalone ammunition definitions loaded from `assets/projectiles/*.toml` + enabled mods!
+    ammos: FxHashMap<String, AmmoDef>,
     /// Reusable VFX templates loaded from `assets/effects/*.toml` + enabled mods.
     effects: FxHashMap<String, EffectTemplate>,
     /// Moddable global combat/veterancy/economy/victory rules (`rules.toml`).
@@ -61,6 +63,7 @@ impl DataRegistry {
     ) -> Result<Self, String> {
         // 1. Collect & deep-merge unit/building TOMLs by `id` (supports partial Mod patches!)
         let mut unit_tables: FxHashMap<String, toml::Value> = FxHashMap::default();
+        let mut ammo_tables: FxHashMap<String, toml::Value> = FxHashMap::default();
         let mut effect_tables: FxHashMap<String, toml::Value> = FxHashMap::default();
         let mut rules_val: toml::Value =
             toml::Value::try_from(GameRules::default()).unwrap_or(toml::Value::Table(Default::default()));
@@ -86,6 +89,11 @@ impl DataRegistry {
                 if dir.exists() {
                     collect_merged_toml_by_id(&dir, &mut unit_tables)?;
                 }
+            }
+            // Projectiles / standalone ammunition catalog (`assets/projectiles/*.toml`)
+            let proj_dir = root.join("projectiles");
+            if proj_dir.exists() {
+                collect_merged_toml_by_id(&proj_dir, &mut ammo_tables)?;
             }
             // Effects
             let fx_dir = root.join("effects");
@@ -178,6 +186,35 @@ impl DataRegistry {
             })
             .collect();
 
+        // Deserialize merged standalone ammunition catalog FIRST so weapons can inherit ammo defaults!
+        for (key, val) in ammo_tables {
+            let adef: AmmoDef = val
+                .try_into()
+                .map_err(|e| format!("Failed deserializing merged ammo '{}': {e}", key))?;
+            registry.ammos.insert(adef.id.clone(), adef);
+        }
+
+        // Resolve referenced `ammo = "..."` presets onto every weapon (explicit weapon fields win!)
+        for def in &mut registry.defs {
+            for w in &mut def.weapons {
+                if let Some(ref aid) = w.ammo {
+                    if let Some(adef) = registry.ammos.get(aid) {
+                        w.apply_ammo_def(adef);
+                    } else {
+                        log::warn!(
+                            "Unit '{}' weapon '{}' references unknown ammo '{}'",
+                            def.id,
+                            w.name,
+                            aid
+                        );
+                    }
+                }
+                if w.projectile_speed <= 0.01 {
+                    w.projectile_speed = 420.0;
+                }
+            }
+        }
+
         // Deserialize merged effects
         for (key, val) in effect_tables {
             let fx: EffectTemplate = val
@@ -209,8 +246,9 @@ impl DataRegistry {
         registry.mod_asset_roots = mods.iter().map(|(_, p)| p.clone()).collect();
 
         log::info!(
-            "Loaded {} units, {} effects, {} resources, {} UI panels, {} scripts ({} active mods).",
+            "Loaded {} units, {} ammos, {} effects, {} resources, {} UI panels, {} scripts ({} active mods).",
             registry.defs.len(),
+            registry.ammos.len(),
             registry.effects.len(),
             registry.resources.len(),
             registry.ui_panels.len(),
@@ -218,6 +256,16 @@ impl DataRegistry {
             registry.active_mods.len()
         );
         Ok(registry)
+    }
+
+    #[inline]
+    pub fn ammo(&self, id: &str) -> Option<&AmmoDef> {
+        self.ammos.get(id)
+    }
+
+    #[inline]
+    pub fn ammo_count(&self) -> usize {
+        self.ammos.len()
     }
 
     #[inline]
