@@ -28,20 +28,50 @@ pub fn draw_match_room(
             .map(|p| [p.x / pww, p.y / pwh])
             .collect();
         let mut pixels = Vec::with_capacity(preview_map.width * preview_map.height);
-        for &t in &preview_map.tiles {
-            let c = match t {
-                TerrainType::Grass => Color32::from_rgb(56, 108, 50),
-                TerrainType::Dirt => Color32::from_rgb(98, 78, 56),
-                TerrainType::Sand => Color32::from_rgb(184, 162, 108),
-                TerrainType::Snow => Color32::from_rgb(206, 220, 234),
-                TerrainType::ShallowWater => Color32::from_rgb(36, 108, 148),
-                TerrainType::DeepWater => Color32::from_rgb(16, 52, 96),
-                TerrainType::Cliff => Color32::from_rgb(76, 60, 48),
-                TerrainType::HighlandGrass => Color32::from_rgb(86, 134, 70),
-                TerrainType::HighlandSnow => Color32::from_rgb(226, 238, 250),
-                TerrainType::Ramp => Color32::from_rgb(126, 110, 86),
-            };
-            pixels.push(c);
+        for y in 0..preview_map.height {
+            for x in 0..preview_map.width {
+                let t = preview_map.terrain_at_tile(x, y);
+                let tr = preview_map.tier_at_tile(x, y);
+                let n_higher = y > 0 && preview_map.tier_at_tile(x, y - 1) > tr;
+                let mut c = match t {
+                    TerrainType::Grass => Color32::from_rgb(76, 146, 56),
+                    TerrainType::Dirt => Color32::from_rgb(152, 124, 82),
+                    TerrainType::Sand => Color32::from_rgb(218, 194, 126),
+                    TerrainType::Snow => Color32::from_rgb(210, 228, 244),
+                    TerrainType::ShallowWater => Color32::from_rgb(44, 140, 184),
+                    TerrainType::DeepWater => Color32::from_rgb(18, 72, 142),
+                    TerrainType::Cliff => {
+                        if tr >= 3 {
+                            Color32::from_rgb(78, 86, 102)
+                        } else {
+                            Color32::from_rgb(92, 70, 52)
+                        }
+                    }
+                    TerrainType::HighlandGrass => {
+                        if tr >= 3 {
+                            Color32::from_rgb(132, 200, 92)
+                        } else {
+                            Color32::from_rgb(104, 174, 70)
+                        }
+                    }
+                    TerrainType::HighlandSnow => {
+                        if tr >= 3 {
+                            Color32::from_rgb(246, 252, 255)
+                        } else {
+                            Color32::from_rgb(228, 240, 252)
+                        }
+                    }
+                    TerrainType::Ramp => Color32::from_rgb(196, 178, 138),
+                };
+                if n_higher && t != TerrainType::Cliff && t != TerrainType::Ramp {
+                    c = Color32::from_rgb(
+                        (c.r() as f32 * 0.72) as u8,
+                        (c.g() as f32 * 0.74) as u8,
+                        (c.b() as f32 * 0.78) as u8,
+                    );
+                }
+                pixels.push(c);
+            }
         }
         let img = egui::ColorImage {
             size: [preview_map.width, preview_map.height],

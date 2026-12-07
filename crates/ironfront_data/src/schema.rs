@@ -466,6 +466,21 @@ pub struct UnitDef {
     /// Max working distance for builder construction & repair beams (engineers stop here, never face-hug!).
     #[serde(default = "default_build_range")]
     pub build_range: f32,
+    /// Cargo slot capacity for transports (0 = not a transport).
+    #[serde(default)]
+    pub transport_capacity: u8,
+    /// Cargo slots consumed when this unit boards a transport (0 = non-transportable; default 1 for land units).
+    #[serde(default = "default_one_u8")]
+    pub transport_size: u8,
+    /// Automatic repair station radius in world units (0 = disabled).
+    #[serde(default)]
+    pub auto_repair_radius: f32,
+    /// Automatic repair HP/sec per nearby damaged ally (0 = disabled).
+    #[serde(default)]
+    pub auto_repair_rate: f32,
+    /// If true, this unit/building's sensors detect enemy submerged submarines within its sight range!
+    #[serde(default)]
+    pub reveals_submerged: bool,
 
     // Survivability
     pub max_hp: f32,
@@ -560,22 +575,42 @@ impl UnitDef {
         }
     }
 
-    /// Physical mass for separation physics (infantry cannot push heavy tanks/mechs!).
+    /// Physical mass for separation & solid collision physics (infantry cannot push jeeps or heavy tanks!).
     #[inline]
     pub fn effective_mass(&self) -> f32 {
         if self.mass > 0.0 {
             return self.mass;
         }
         if self.is_building {
-            return 1000.0;
+            return 10_000.0;
         }
         match self.armor_class {
-            ArmorClass::Light => 1.0,
-            ArmorClass::Aircraft => 4.0,
-            ArmorClass::Medium => 8.0,
-            ArmorClass::Heavy => 30.0,
-            ArmorClass::SuperHeavy => 90.0,
-            ArmorClass::Structure => 1000.0,
+            ArmorClass::Light => {
+                if self.radius <= 9.0 {
+                    1.0
+                } else {
+                    6.0
+                }
+            }
+            ArmorClass::Aircraft => 8.0,
+            ArmorClass::Medium => 18.0,
+            ArmorClass::Heavy => 38.0,
+            ArmorClass::SuperHeavy => 95.0,
+            ArmorClass::Structure => 10_000.0,
+        }
+    }
+
+    /// Effective cargo slots consumed when boarding a transport (0 = cannot be transported).
+    #[inline]
+    pub fn effective_transport_size(&self) -> u8 {
+        if self.is_building
+            || self.transport_capacity > 0
+            || self.domain == MovementDomain::Air
+            || self.domain == MovementDomain::Sea
+        {
+            0
+        } else {
+            self.transport_size
         }
     }
 

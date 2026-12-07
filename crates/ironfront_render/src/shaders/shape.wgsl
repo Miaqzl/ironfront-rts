@@ -73,16 +73,32 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         return in.color;
     } else if in.kind == 3u {
-        // ULTRA-THIN SCI-FI ENERGY SHIELD (razor-thin glowing rim + whisper-faint interior!)
+        // SCI-FI HEXAGONAL ENERGY BARRIER DOME (crisp hex lattice + Fresnel rim + subtle scan wave, NEVER a flat circle!)
         let d = length(in.local);
         if d > 1.0 {
             discard;
         }
-        let rim = smoothstep(0.935, 0.985, d) * (1.0 - smoothstep(0.985, 1.0, d));
-        let inner = smoothstep(0.70, 0.96, d) * 0.09 + 0.025;
-        let pulse = 0.88 + 0.12 * sin(cam.time * 4.5 + in.local.x * 6.0);
-        let alpha = clamp((rim * 1.15 + inner) * in.color.a * pulse, 0.0, 0.92);
-        return vec4<f32>(in.color.rgb + vec3<f32>(rim * 0.25), alpha);
+        // Procedural hexagonal grid in normalized dome coordinates
+        let p = in.local * 5.6;
+        let r_hex = vec2<f32>(1.0, 1.7320508);
+        let h_hex = r_hex * 0.5;
+        let a = p - r_hex * floor(p / r_hex + vec2<f32>(0.5, 0.5));
+        let b = (p - h_hex) - r_hex * floor((p - h_hex) / r_hex + vec2<f32>(0.5, 0.5));
+        let gv = select(b, a, dot(a, a) < dot(b, b));
+        let ag = abs(gv);
+        let hex_edge = max(ag.x, ag.x * 0.5 + ag.y * 0.8660254);
+        let hex_line = smoothstep(0.41, 0.485, hex_edge);
+
+        // Crisp segmented Fresnel boundary + faint hex lattice concentrated near rim
+        let rim = smoothstep(0.945, 0.985, d) * (1.0 - smoothstep(0.988, 1.0, d));
+        let edge_mask = smoothstep(0.52, 0.96, d);
+        let scan = 0.72 + 0.28 * sin(cam.time * 3.8 + in.local.y * 5.0 - d * 6.0);
+        let hex_glow = hex_line * edge_mask * 0.52 * scan;
+        let body = smoothstep(0.76, 0.97, d) * 0.065;
+
+        let alpha = clamp((rim * 0.92 + hex_glow + body) * in.color.a, 0.0, 0.88);
+        let rgb = in.color.rgb + vec3<f32>((rim + hex_glow) * 0.26);
+        return vec4<f32>(rgb, alpha);
     } else if in.kind == 4u {
         // DIRECTIONAL MUZZLE FLASH CONE (bright white core + tapered flame forward along +X)
         let x = in.local.x; // [-1, 1], barrel starts at -1, flame shoots toward +1

@@ -1,0 +1,42 @@
+id = "recon_drone"
+display_name = "高速侦察机"
+branch = "air"
+domain = "air"
+cruise_altitude = 36.0
+climb_rate = 16.0
+reveals_submerged = true
+cost = 180.0
+build_time = 3.0
+
+max_hp = 120.0
+armor = 2.0
+armor_class = "aircraft"
+
+speed = 215.0
+turn_rate = 5.6
+radius = 10.5
+sight_range = 520.0
+
+sprite_key = "fast_recon_aircraft"
+visual_size = 36.0
+vfx_kind = "jet_contrail"
+
+[[attachments]]
+name = "port_nav_light"
+shape_color = [1.0, 0.22, 0.18, 0.95]
+offset = [-3.21, -12.21]
+size = [3.09, 3.09]
+render_order = 4
+mode = "blink"
+blink_freq = 1.8
+blink_phase = 0.0
+
+[[attachments]]
+name = "starboard_nav_light"
+shape_color = [0.22, 1.0, 0.36, 0.95]
+offset = [-3.21, 12.21]
+size = [3.09, 3.09]
+render_order = 4
+mode = "blink"
+blink_freq = 1.8
+blink_phase = 0.5

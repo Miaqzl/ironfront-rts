@@ -15,7 +15,7 @@ radius = 15.0
 sight_range = 290.0
 sprite_key = "turret_base"
 turret_sprite_key = "turret_mg"
-visual_size = 34.0
+visual_size = 38.0
 
 [[weapons]]
 name = "Twin Rotary Autocannon"
@@ -33,5 +33,5 @@ can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
 turret_turn_rate = 5.5
-muzzle_points = [[15.0, -2.5], [15.0, 2.5]]
+muzzle_points = [[16.76, -2.79], [16.76, 2.79]]
 muzzle_flash_scale = 0.85

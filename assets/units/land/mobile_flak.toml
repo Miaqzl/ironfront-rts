@@ -1,0 +1,60 @@
+id = "mobile_flak"
+display_name = "履带防空车"
+branch = "land"
+domain = "land"
+cost = 360.0
+build_time = 4.8
+transport_size = 2
+
+max_hp = 340.0
+armor = 9.0
+armor_class = "medium"
+
+speed = 68.0
+turn_rate = 3.6
+radius = 13.0
+sight_range = 315.0
+
+sprite_key = "tracked_anti_air"
+visual_size = 44.0
+vfx_kind = "tank_treads"
+
+[[weapons]]
+name = "Twin 35mm Radar Flak"
+ammo = "autocannon_35mm"
+turret_id = "flak_turret"
+render_order = 2
+mount_offset = [0.0, 0.0]
+turret_sprite_key = "tracked_anti_air_turret"
+turret_scale = 0.78
+fire_mode = "alternating"
+barrel_delay = 0.07
+damage = 19.0
+armor_pen = 10.0
+range = 285.0
+cooldown = 0.38
+burst_count = 2
+burst_spread = 0.04
+projectile_speed = 640.0
+splash_radius = 12.0
+projectile_kind = "bullet"
+projectile_size = [6.2, 1.7]
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+turret_turn_rate = 6.2
+muzzle_points = [[17.47, -2.85], [17.47, 2.85]]
+muzzle_flash_scale = 0.85
+recoil_distance = 1.6
+recoil_recover_speed = 18.0
+
+[[emitters]]
+name = "rear_exhaust"
+offset = [-14.24, 0.0]
+trigger = "moving"
+min_speed = 8.0
+interval = 0.24
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 0.85
+min_zoom = 0.45

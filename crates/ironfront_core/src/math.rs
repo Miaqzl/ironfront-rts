@@ -37,6 +37,24 @@ pub fn angle_to_vec2(angle: f32) -> Vec2 {
     Vec2::new(angle.cos(), angle.sin())
 }
 
+/// Canonical vertical parallax scale for airborne altitude (`draw_y -= alt * VISUAL_ALT_LIFT_SCALE`).
+pub const VISUAL_ALT_LIFT_SCALE: f32 = 0.42;
+
+/// Canonical vertical screen-Y lift per highland elevation tier above Tier 1 (`(tier - 1) * VISUAL_TIER_LIFT_PX`).
+pub const VISUAL_TIER_LIFT_PX: f32 = 5.0;
+
+/// Canonical screen-Y lift contributed by terrain elevation tier (0 for water / Tier 1).
+#[inline]
+pub fn visual_tier_lift(tier: u8) -> f32 {
+    (tier.saturating_sub(1) as f32) * VISUAL_TIER_LIFT_PX
+}
+
+/// Canonical combined vertical visual lift for any unit, muzzle, emitter, or projectile!
+#[inline]
+pub fn visual_vertical_lift(altitude: f32, ground_tier: u8) -> f32 {
+    altitude * VISUAL_ALT_LIFT_SCALE + visual_tier_lift(ground_tier)
+}
+
 /// Deterministic fast PRNG (xorshift64*) for simulation & VFX without external RNG overhead.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct FastRng {

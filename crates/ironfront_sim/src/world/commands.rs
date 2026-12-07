@@ -29,7 +29,9 @@ impl SimWorld {
                 | SimCommand::SellBuilding { faction, .. }
                 | SimCommand::CastAbility { faction, .. }
                 | SimCommand::ModUiAction { faction, .. }
-                | SimCommand::SetRallyPoint { faction, .. } => Some(*faction),
+                | SimCommand::SetRallyPoint { faction, .. }
+                | SimCommand::LoadIntoTransport { faction, .. }
+                | SimCommand::UnloadTransport { faction, .. } => Some(*faction),
                 SimCommand::SpawnStressArmy { .. } => None,
             };
             if let Some(cf) = cmd_faction {
@@ -100,6 +102,10 @@ impl SimWorld {
                             self.units.stuck_anchor[idx] = self.units.pos[idx];
                         }
                         self.units.attack_target[idx] = UnitId::INVALID;
+                        if idx < self.units.load_target.len() {
+                            self.units.load_target[idx] = UnitId::INVALID;
+                            self.units.unload_pos[idx] = None;
+                        }
                     }
 
                     if used_land {
@@ -178,6 +184,10 @@ impl SimWorld {
                                     }
                                     self.units.order[idx] = OrderKind::Patrol;
                                     self.units.attack_target[idx] = UnitId::INVALID;
+                                    if idx < self.units.load_target.len() {
+                                        self.units.load_target[idx] = UnitId::INVALID;
+                                        self.units.unload_pos[idx] = None;
+                                    }
                                 }
                             }
                         }
@@ -216,6 +226,10 @@ impl SimWorld {
                             if self.can_control(*faction, self.units.faction[idx]) {
                                 self.units.order[idx] = OrderKind::HoldPosition;
                                 self.units.attack_target[idx] = UnitId::INVALID;
+                                if idx < self.units.load_target.len() {
+                                    self.units.load_target[idx] = UnitId::INVALID;
+                                    self.units.unload_pos[idx] = None;
+                                }
                             }
                         }
                     }
@@ -230,6 +244,10 @@ impl SimWorld {
                             if self.can_control(*faction, self.units.faction[idx]) {
                                 self.units.order[idx] = OrderKind::AttackTarget;
                                 self.units.attack_target[idx] = *target;
+                                if idx < self.units.load_target.len() {
+                                    self.units.load_target[idx] = UnitId::INVALID;
+                                    self.units.unload_pos[idx] = None;
+                                }
                             }
                         }
                     }
@@ -240,6 +258,10 @@ impl SimWorld {
                             if self.can_control(*faction, self.units.faction[idx]) {
                                 self.units.order[idx] = OrderKind::Idle;
                                 self.units.attack_target[idx] = UnitId::INVALID;
+                                if idx < self.units.load_target.len() {
+                                    self.units.load_target[idx] = UnitId::INVALID;
+                                    self.units.unload_pos[idx] = None;
+                                }
                             }
                         }
                     }
@@ -284,10 +306,18 @@ impl SimWorld {
                                 continue;
                             };
                             vein_pos
-                        } else if self.map.is_passable_world(snapped, def.domain) {
+                        } else if self
+                            .map
+                            .is_footprint_valid_and_level(snapped, def.domain, fp)
+                        {
                             snapped
                         } else {
-                            self.map.find_nearest_passable(snapped, def.domain)
+                            let near = self.map.find_nearest_passable(snapped, def.domain);
+                            if self.map.is_footprint_valid_and_level(near, def.domain, fp) {
+                                near
+                            } else {
+                                continue;
+                            }
                         };
                         let mut overlaps_building = false;
                         for b_i in 0..self.units.len() {
@@ -581,6 +611,81 @@ impl SimWorld {
                         ],
                         registry,
                     );
+                }
+                SimCommand::LoadIntoTransport {
+                    faction,
+                    units,
+                    transport,
+                } => {
+                    let Some(tidx) = self.units.resolve(*transport) else {
+                        continue;
+                    };
+                    let tdef = registry.get(self.units.def_id[tidx]);
+                    if !self.is_ally(*faction, self.units.faction[tidx])
+                        || self.units.build_completion[tidx] < 0.99
+                        || tdef.transport_capacity == 0
+                    {
+                        continue;
+                    }
+                    let tpos = self.units.pos[tidx];
+                    for &uid in units {
+                        if uid == *transport {
+                            continue;
+                        }
+                        let Some(uidx) = self.units.resolve(uid) else {
+                            continue;
+                        };
+                        if !self.can_control(*faction, self.units.faction[uidx]) {
+                            continue;
+                        }
+                        let udef = registry.get(self.units.def_id[uidx]);
+                        let sz = udef.effective_transport_size();
+                        if sz == 0 || sz > tdef.transport_capacity {
+                            continue;
+                        }
+                        if uidx < self.units.load_target.len() {
+                            self.units.load_target[uidx] = *transport;
+                            self.units.unload_pos[uidx] = None;
+                        }
+                        self.units.order[uidx] = OrderKind::Move;
+                        self.units.move_target[uidx] = tpos;
+                        if uidx < self.units.move_flow_goal.len() {
+                            self.units.move_flow_goal[uidx] = tpos;
+                            self.units.stuck_timer[uidx] = 0.0;
+                            self.units.stuck_anchor[uidx] = self.units.pos[uidx];
+                        }
+                        self.units.attack_target[uidx] = UnitId::INVALID;
+                    }
+                }
+                SimCommand::UnloadTransport {
+                    faction,
+                    transports,
+                    target,
+                } => {
+                    for &tuid in transports {
+                        let Some(tidx) = self.units.resolve(tuid) else {
+                            continue;
+                        };
+                        if !self.can_control(*faction, self.units.faction[tidx])
+                            || self.units.build_completion[tidx] < 0.99
+                            || tidx >= self.units.cargo.len()
+                            || self.units.cargo[tidx].is_empty()
+                        {
+                            continue;
+                        }
+                        let drop_pt = target.unwrap_or(self.units.pos[tidx]);
+                        self.units.unload_pos[tidx] = Some(drop_pt);
+                        if target.is_some() {
+                            self.units.order[tidx] = OrderKind::Move;
+                            self.units.move_target[tidx] = drop_pt;
+                            if tidx < self.units.move_flow_goal.len() {
+                                self.units.move_flow_goal[tidx] = drop_pt;
+                                self.units.stuck_timer[tidx] = 0.0;
+                                self.units.stuck_anchor[tidx] = self.units.pos[tidx];
+                            }
+                            self.units.attack_target[tidx] = UnitId::INVALID;
+                        }
+                    }
                 }
                 SimCommand::SpawnStressArmy {
                     faction,

@@ -1,0 +1,76 @@
+id = "air_constructor"
+display_name = "空中工程机"
+branch = "builder"
+domain = "air"
+cruise_altitude = 22.0
+climb_rate = 11.0
+vtol = true
+cost = 420.0
+build_time = 5.5
+build_power = 55.0
+build_range = 155.0
+can_produce = [
+    "resource_extractor",
+    "land_factory",
+    "naval_shipyard",
+    "airfield",
+    "radar_tower",
+    "repair_bay",
+    "wall_segment",
+    "turret_autocannon",
+    "turret_sam",
+    "turret_point_defense",
+    "turret_railgun",
+    "turret_artillery",
+    "shield_generator",
+]
+
+max_hp = 230.0
+armor = 5.0
+armor_class = "aircraft"
+
+speed = 118.0
+turn_rate = 4.6
+radius = 14.0
+sight_range = 310.0
+
+sprite_key = "air_engineer"
+visual_size = 50.0
+vfx_kind = "rotor_wash"
+
+[[attachments]]
+name = "tool_arm"
+sprite_key = "air_engineer_tool_arm"
+offset = [-6.31, -0.1]
+size = [24.0, 24.0]
+render_order = 2
+mode = "static"
+
+[[attachments]]
+name = "main_rotor"
+sprite_key = "air_engineer_rotor"
+offset = [0.0, 0.0]
+size = [43.0, 43.0]
+render_order = 3
+mode = "spin"
+spin_speed = 19.0
+
+[[attachments]]
+name = "port_nav_light"
+shape_color = [1.0, 0.22, 0.18, 0.95]
+offset = [-2.78, -14.58]
+size = [3.89, 3.89]
+render_order = 4
+mode = "blink"
+blink_freq = 1.4
+blink_phase = 0.0
+
+[[attachments]]
+name = "starboard_nav_light"
+shape_color = [0.22, 1.0, 0.36, 0.95]
+offset = [-2.78, 14.58]
+size = [3.89, 3.89]
+render_order = 4
+mode = "blink"
+blink_freq = 1.4
+blink_phase = 0.5

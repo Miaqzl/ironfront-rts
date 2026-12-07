@@ -1,0 +1,90 @@
+id = "heavy_dropship"
+display_name = "重型空降运输机"
+branch = "air"
+domain = "air"
+cruise_altitude = 30.0
+climb_rate = 10.0
+vtol = true
+cost = 620.0
+build_time = 7.2
+transport_capacity = 8
+
+max_hp = 680.0
+armor = 13.0
+armor_class = "aircraft"
+
+speed = 118.0
+turn_rate = 2.6
+radius = 21.0
+sight_range = 340.0
+
+sprite_key = "heavy_airdrop_transport"
+visual_size = 78.0
+vfx_kind = "rotor_wash"
+
+[[attachments]]
+name = "prop_port_outer"
+sprite_key = "airdrop_transport_propeller"
+offset = [11.46, -15.52]
+size = [8.73, 8.73]
+render_order = 2
+mode = "spin"
+spin_speed = 24.0
+
+[[attachments]]
+name = "prop_port_inner"
+sprite_key = "airdrop_transport_propeller"
+offset = [11.55, -7.56]
+size = [8.73, 8.73]
+render_order = 2
+mode = "spin"
+spin_speed = -24.0
+
+[[attachments]]
+name = "prop_starboard_inner"
+sprite_key = "airdrop_transport_propeller"
+offset = [11.55, 8.11]
+size = [8.73, 8.73]
+render_order = 2
+mode = "spin"
+spin_speed = 24.0
+
+[[attachments]]
+name = "prop_starboard_outer"
+sprite_key = "airdrop_transport_propeller"
+offset = [11.55, 16.07]
+size = [8.73, 8.73]
+render_order = 2
+mode = "spin"
+spin_speed = -24.0
+
+[[attachments]]
+name = "port_nav_light"
+shape_color = [1.0, 0.22, 0.18, 0.95]
+offset = [-1.39, -29.25]
+size = [4.74, 4.74]
+render_order = 4
+mode = "blink"
+blink_freq = 1.25
+blink_phase = 0.0
+
+[[attachments]]
+name = "starboard_nav_light"
+shape_color = [0.22, 1.0, 0.36, 0.95]
+offset = [-1.39, 29.25]
+size = [4.74, 4.74]
+render_order = 4
+mode = "blink"
+blink_freq = 1.25
+blink_phase = 0.5
+
+[[emitters]]
+name = "engine_damage_smoke"
+offset = [-13.93, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.18
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 1.1
+min_zoom = 0.30

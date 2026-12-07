@@ -1,0 +1,501 @@
+use std::path::PathBuf;
+
+use glam::Vec2;
+use ironfront_core::{FactionId, SimCommand, StartingForcePreset};
+use ironfront_data::DataRegistry;
+use ironfront_sim::{ReplayInitConfig, ReplayPlayback, SimWorld};
+
+#[test]
+fn verify_save_load_and_deterministic_replay() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("load TOML registry");
+
+    let mut world = SimWorld::new(120, 120, 999);
+    world.init_config = ReplayInitConfig {
+        map_cfg: ironfront_core::MapGenConfig {
+            width: 120,
+            height: 120,
+            seed: 999,
+            ..Default::default()
+        },
+        starting_force: StartingForcePreset::SkirmishForce,
+        ..Default::default()
+    };
+    world.setup_match_with_preset(
+        &registry,
+        &[(FactionId::PLAYER, 0), (FactionId::ENEMY, 1)],
+        StartingForcePreset::SkirmishForce,
+        Some(FactionId::PLAYER),
+    );
+    world.set_bot(FactionId::ENEMY, None);
+
+    // Issue a real player Move command at tick 5 and run 60 ticks
+    for t in 0..60 {
+        if t == 5 {
+            let p_units: Vec<_> = (0..world.units.len())
+                .filter(|&i| world.units.alive[i] && world.units.faction[i] == FactionId::PLAYER)
+                .map(|i| world.units.unit_id(i))
+                .collect();
+            world.apply_commands(
+                &[SimCommand::Move {
+                    faction: FactionId::PLAYER,
+                    units: p_units,
+                    target: Vec2::new(2000.0, 2000.0),
+                    attack_move: true,
+                }],
+                &registry,
+            );
+        }
+        world.step(&registry, 1.0 / 30.0);
+    }
+
+    // 1. Test SaveGame JSON round-trip
+    let sg = world.to_save_game("test_save");
+    let sg_json = serde_json::to_string(&sg).expect("serialize save");
+    let sg_back: ironfront_sim::SaveGame = serde_json::from_str(&sg_json).expect("deserialize save");
+    let loaded = SimWorld::from_save_game(sg_back);
+    assert_eq!(loaded.tick, world.tick);
+    assert_eq!(loaded.units.alive_count, world.units.alive_count);
+    assert!((loaded.credits(FactionId::PLAYER) - world.credits(FactionId::PLAYER)).abs() < 0.01);
+
+    // 2. Test Deterministic Replay JSON round-trip & playback match
+    let rep = world.to_replay_file("test_replay");
+    let rep_json = serde_json::to_string(&rep).expect("serialize replay");
+    let rep_back: ironfront_sim::ReplayFile =
+        serde_json::from_str(&rep_json).expect("deserialize replay");
+    let (mut pb, mut rep_world) = ReplayPlayback::start(rep_back, &registry);
+    while !pb.is_finished(&rep_world) {
+        pb.step_tick(&mut rep_world, &registry, 1.0 / 30.0);
+    }
+    assert_eq!(rep_world.tick, world.tick);
+    assert_eq!(rep_world.units.alive_count, world.units.alive_count);
+    assert!((rep_world.credits(FactionId::PLAYER) - world.credits(FactionId::PLAYER)).abs() < 0.01);
+}
+
+#[test]
+fn verify_modder_detail_engine_and_grid_snap() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("load TOML registry");
+
+    // 1. Verify official effect templates loaded & all TOML references are valid (zero dangling ids!)
+    assert!(
+        registry.effect_count() >= 10,
+        "Expected >= 10 official effects, got {}",
+        registry.effect_count()
+    );
+    for def in registry.all() {
+        for em in &def.emitters {
+            assert!(
+                registry.effect(&em.effect).is_some(),
+                "Unit '{}' emitter '{}' references missing effect '{}'",
+                def.id,
+                em.name,
+                em.effect
+            );
+        }
+        for w in &def.weapons {
+            if let Some(ref e) = w.casing_effect {
+                assert!(
+                    registry.effect(e).is_some(),
+                    "Unit '{}' weapon '{}' missing casing_effect '{}'",
+                    def.id,
+                    w.name,
+                    e
+                );
+            }
+            if let Some(ref e) = w.trail_effect {
+                assert!(
+                    registry.effect(e).is_some(),
+                    "Unit '{}' weapon '{}' missing trail_effect '{}'",
+                    def.id,
+                    w.name,
+                    e
+                );
+            }
+            if let Some(ref e) = w.impact_effect {
+                assert!(
+                    registry.effect(e).is_some(),
+                    "Unit '{}' weapon '{}' missing impact_effect '{}'",
+                    def.id,
+                    w.name,
+                    e
+                );
+            }
+        }
+    }
+
+    // 2. Verify tank recoil + hull_kick + casing ejection event on fire
+    let mbt_id = registry.find_id("main_battle_tank").expect("main_battle_tank");
+    let mbt_def = registry.get(mbt_id);
+    assert!(!mbt_def.emitters.is_empty(), "MBT should have exhaust/damage emitters");
+    assert!(mbt_def.weapons[0].recoil_distance > 0.0);
+    assert!(mbt_def.weapons[0].hull_kick > 0.0);
+    assert!(mbt_def.weapons[0].casing_effect.is_some());
+
+    let mut world = SimWorld::new(80, 80, 7);
+    let p_pos = world.map.find_nearest_passable(Vec2::new(400.0, 400.0), mbt_def.domain);
+    let shooter = world.units.spawn(mbt_id, &registry, FactionId::PLAYER, p_pos, 0.0);
+    let _target = world.units.spawn(mbt_id, &registry, FactionId::ENEMY, p_pos + Vec2::new(150.0, 0.0), std::f32::consts::PI);
+    let mut saw_recoil = false;
+    let mut saw_casing = false;
+    for _ in 0..45 {
+        world.step(&registry, 1.0 / 30.0);
+        if world.units.turret_recoil[shooter.index as usize] > 0.1
+            && world.units.hull_recoil[shooter.index as usize] > 0.05
+        {
+            saw_recoil = true;
+        }
+        for ev in &world.vfx_events {
+            if matches!(
+                ev,
+                ironfront_sim::VfxEvent::NamedEffect {
+                    slot: ironfront_sim::NamedEffectSlot::Casing,
+                    ..
+                }
+            ) {
+                saw_casing = true;
+            }
+        }
+    }
+    assert!(saw_recoil, "Expected MBT firing to trigger turret & hull recoil");
+    assert!(saw_casing, "Expected MBT firing to emit brass casing VFX event");
+
+    // 3. Verify authoritative sim-side strategic resource vein snapping, overlap rejection & SellBuilding refund!
+    let eng_id = registry.find_id("combat_engineer").expect("combat_engineer");
+    let ext_id = registry.find_id("resource_extractor").expect("resource_extractor");
+    let lf_id = registry.find_id("land_factory").expect("land_factory");
+    let mbt_cost = registry.get(mbt_id).cost;
+    world.faction_credits[FactionId::PLAYER.0 as usize] = 5000.0;
+    assert!(
+        !world.map.resource_nodes.is_empty(),
+        "Generated map must include strategic resource veins"
+    );
+    let vein = world.map.resource_nodes[0];
+    let eng = world.units.spawn(eng_id, &registry, FactionId::PLAYER, vein + Vec2::new(64.0, 0.0), 0.0);
+    // Slightly unaligned click near a vein snaps directly onto the exact 32px mineral vein!
+    let raw_pos = vein + Vec2::new(13.7, -11.2);
+    world.apply_commands(
+        &[SimCommand::BuildStructure {
+            faction: FactionId::PLAYER,
+            builders: vec![eng],
+            def_id: ext_id,
+            pos: raw_pos,
+        }],
+        &registry,
+    );
+    let built: Vec<usize> = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == ext_id)
+        .collect();
+    assert_eq!(built.len(), 1, "First extractor on free mineral vein should succeed");
+    let snapped = world.units.pos[built[0]];
+    assert!(
+        snapped.distance(vein) < 0.01 && (snapped.x % 32.0).abs() < 0.001 && (snapped.y % 32.0).abs() < 0.001,
+        "2x2 extractor must snap cleanly onto mineral vein at 32px grid intersection, got {snapped:?}"
+    );
+    // Second building on same vein must be rejected (anti-stacking for players & bots!)
+    world.apply_commands(
+        &[SimCommand::BuildStructure {
+            faction: FactionId::PLAYER,
+            builders: vec![eng],
+            def_id: ext_id,
+            pos: snapped + Vec2::new(5.0, -4.0),
+        }],
+        &registry,
+    );
+    let built_after: usize = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == ext_id)
+        .count();
+    assert_eq!(
+        built_after, 1,
+        "Overlapping BuildStructure on occupied vein must be rejected"
+    );
+
+    // 4. Verify CancelProduction (100% refund) & SellBuilding (75% refund for completed factory!)
+    let fac_uid = world.units.spawn(lf_id, &registry, FactionId::PLAYER, vein + Vec2::new(192.0, 0.0), 0.0);
+    let credits_before_q = world.credits(FactionId::PLAYER);
+    world.apply_commands(
+        &[SimCommand::QueueProduction {
+            faction: FactionId::PLAYER,
+            factory: fac_uid,
+            def_id: mbt_id,
+            count: 2,
+        }],
+        &registry,
+    );
+    assert!((world.credits(FactionId::PLAYER) - (credits_before_q - mbt_cost * 2.0)).abs() < 0.01);
+    world.apply_commands(
+        &[SimCommand::CancelProduction {
+            faction: FactionId::PLAYER,
+            factory: fac_uid,
+            def_id: mbt_id,
+        }],
+        &registry,
+    );
+    assert!(
+        (world.credits(FactionId::PLAYER) - (credits_before_q - mbt_cost)).abs() < 0.01,
+        "CancelProduction must refund 100% of unit cost"
+    );
+    let credits_before_sell = world.credits(FactionId::PLAYER);
+    let lf_cost = registry.get(lf_id).cost;
+    world.apply_commands(
+        &[SimCommand::SellBuilding {
+            faction: FactionId::PLAYER,
+            buildings: vec![fac_uid],
+        }],
+        &registry,
+    );
+    assert!(
+        (world.credits(FactionId::PLAYER) - (credits_before_sell + lf_cost * 0.75 + mbt_cost)).abs() < 0.01,
+        "SellBuilding must refund 75% building cost + 100% remaining queued units"
+    );
+}
+
+#[test]
+fn verify_v1_full_mod_sandbox_and_rhai_scripting() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let demo_mod_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/tactical_command_demo");
+    let raw_manifest = std::fs::read_to_string(demo_mod_dir.join("mod.toml")).expect("read demo mod.toml");
+    let manifest: ironfront_data::ModManifest = toml::from_str(&raw_manifest).expect("parse mod.toml");
+
+    // 1. Layered overlay load: base assets + partial Mod patches!
+    let registry = DataRegistry::load_with_mod_roots(&assets_dir, &[(manifest, demo_mod_dir)])
+        .expect("load layered mod registry");
+
+    // Verify partial rules.toml merge preserved untouched fields while overriding patched fields
+    assert!((registry.rules.economy.sell_refund_ratio - 0.80).abs() < 0.001);
+    assert!((registry.rules.veterancy.xp_per_kill_cost_ratio - 0.35).abs() < 0.001);
+    assert!((registry.rules.combat.armor_mitigation_factor - 8.0).abs() < 0.001);
+
+    // Verify custom resources (`credits`, `power`, `command_pts`), declarative UI panel & Rhai script loaded
+    assert!(registry.resource_index("credits").is_some());
+    assert!(registry.resource_index("power").is_some());
+    let cp_slot = registry.resource_index("command_pts").expect("command_pts resource");
+    assert!(registry.ui_panels.iter().any(|p| p.id == "tactical_support"));
+    assert!(!registry.scripts.is_empty());
+
+    // Verify partial unit patch preserved MBT stats while appending `tank_overdrive` ability
+    let mbt_id = registry.find_id("main_battle_tank").expect("main_battle_tank");
+    let mbt_def = registry.get(mbt_id);
+    assert!(mbt_def.max_hp >= 500.0 && !mbt_def.weapons.is_empty());
+    assert!(mbt_def.abilities.iter().any(|a| a.id == "tank_overdrive"));
+
+    // 2. Boot SimWorld with Mod runtime & run tick 1 -> `on_match_start` Rhai hook must execute!
+    let mut world = SimWorld::new(100, 100, 123);
+    world.setup_default_skirmish(&registry);
+    assert!((world.resource_amount(FactionId::PLAYER, cp_slot) - 2.0).abs() < 0.01);
+    world.step(&registry, 1.0 / 30.0);
+    assert!(
+        world
+            .mod_ui
+            .get_text("tactical_support", "supply_status", "")
+            .contains("卫星在线"),
+        "Expected Rhai on_match_start() to update declarative Mod UI text"
+    );
+
+    // 3. Test Active Ability (`tank_overdrive` buff + $60 spend + cooldown!)
+    let tank = world.units.spawn(
+        mbt_id,
+        &registry,
+        FactionId::PLAYER,
+        world.map.spawn_points[0] + Vec2::new(64.0, 0.0),
+        0.0,
+    );
+    let credits_pre_ab = world.credits(FactionId::PLAYER);
+    world.apply_commands(
+        &[SimCommand::CastAbility {
+            faction: FactionId::PLAYER,
+            units: vec![tank],
+            ability_id: "tank_overdrive".to_string(),
+            target_pos: None,
+        }],
+        &registry,
+    );
+    let tidx = tank.index as usize;
+    assert!((world.credits(FactionId::PLAYER) - (credits_pre_ab - 60.0)).abs() < 0.05);
+    assert!((world.units.buff_speed_mult[tidx] - 1.45).abs() < 0.01);
+    assert!(world.units.ability_cd[tidx] > 10.0);
+
+    // 4. Test Mod Custom UI Button (`call_tank_drop` -> spawns 2 tanks & spends $650 + 1 CP!)
+    let mbts_before = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == mbt_id && world.units.faction[i] == FactionId::PLAYER)
+        .count();
+    world.apply_commands(
+        &[SimCommand::ModUiAction {
+            faction: FactionId::PLAYER,
+            panel_id: "tactical_support".to_string(),
+            action_id: "call_tank_drop".to_string(),
+            target_pos: None,
+        }],
+        &registry,
+    );
+    let mbts_after = (0..world.units.len())
+        .filter(|&i| world.units.alive[i] && world.units.def_id[i] == mbt_id && world.units.faction[i] == FactionId::PLAYER)
+        .count();
+    assert_eq!(mbts_after, mbts_before + 2, "Rhai on_ui_action(call_tank_drop) must drop 2 MBTs");
+    assert!((world.resource_amount(FactionId::PLAYER, cp_slot) - 1.0).abs() < 0.05);
+
+    // 5. Test Point-Targeted Mod UI Airstrike (`call_airstrike` -> damages enemy + spawns explosions!)
+    let enemy_pos = world.map.spawn_points[1];
+    let enemy_tank = world.units.spawn(mbt_id, &registry, FactionId::ENEMY, enemy_pos, 0.0);
+    let hp_before = world.units.hp[enemy_tank.index as usize];
+    world.vfx_events.clear();
+    world.apply_commands(
+        &[SimCommand::ModUiAction {
+            faction: FactionId::PLAYER,
+            panel_id: "tactical_support".to_string(),
+            action_id: "call_airstrike".to_string(),
+            target_pos: Some(enemy_pos),
+        }],
+        &registry,
+    );
+    let exp_cnt = world
+        .vfx_events
+        .iter()
+        .filter(|e| matches!(e, ironfront_sim::VfxEvent::Explosion { .. }))
+        .count();
+    assert!(
+        exp_cnt >= 5,
+        "Airstrike script should emit at least 5 pixel-art explosions (got {exp_cnt})"
+    );
+    assert!(
+        !world.units.alive[enemy_tank.index as usize]
+            || world.units.hp[enemy_tank.index as usize] < hp_before,
+        "Airstrike script must damage or destroy enemy units in blast zone"
+    );
+}
+
+#[test]
+fn verify_match_report_pack_export_and_telemetry() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("Load data registry");
+
+    let mut world = SimWorld::new(100, 100, 777);
+    world.setup_match_with_preset(
+        &registry,
+        &[(FactionId::PLAYER, 0), (FactionId::ENEMY, 1)],
+        ironfront_core::StartingForcePreset::SkirmishForce,
+        None,
+    );
+    world.set_bot(
+        FactionId::PLAYER,
+        Some(Box::new(ironfront_sim::BuiltinTacticalBot::new(
+            ironfront_sim::BotProfile::AggressiveRush,
+        ))),
+    );
+    world.set_bot(
+        FactionId::ENEMY,
+        Some(Box::new(ironfront_sim::BuiltinTacticalBot::new(
+            ironfront_sim::BotProfile::BalancedCommander,
+        ))),
+    );
+
+    for _ in 0..650 {
+        world.step(&registry, 1.0 / 30.0);
+    }
+
+    let tmp_dir = std::env::temp_dir().join("ironfront_test_report_pack");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let pack = ironfront_sim::export_match_report_pack(
+        &tmp_dir,
+        &world,
+        &registry,
+        "bot_vs_bot_telemetry_test",
+    )
+    .expect("export_match_report_pack should succeed");
+
+    // 1. Verify all expected files exist
+    assert!(pack.replay_path.is_file(), "replay.ifrep.json missing");
+    assert!(pack.summary_json_path.is_file(), "summary.json missing");
+    assert!(pack.summary_md_path.is_file(), "summary.md missing");
+    assert!(pack.html_report_path.is_file(), "report.html missing");
+    assert_eq!(
+        pack.bot_diag_paths.len(),
+        2,
+        "Expected private bot_diag_pN.json for both active bots"
+    );
+
+    // 2. Verify summary.json parses back cleanly with timeline + bot diagnostics + unit stats
+    let raw_json = std::fs::read_to_string(&pack.summary_json_path).expect("read summary.json");
+    let parsed: ironfront_sim::MatchReport =
+        serde_json::from_str(&raw_json).expect("parse summary.json");
+    assert_eq!(parsed.factions.len(), 2);
+    assert!(
+        parsed.timeline.len() >= 3,
+        "Expected >=3 timeline snapshots over 650 ticks, got {}",
+        parsed.timeline.len()
+    );
+    assert!(
+        parsed.factions[0].bot_diagnostics.is_some()
+            && parsed.factions[1].bot_diagnostics.is_some(),
+        "Expected bot_diagnostics for both bots"
+    );
+
+    // 3. Verify Markdown & HTML visual report content
+    let md = std::fs::read_to_string(&pack.summary_md_path).expect("read summary.md");
+    assert!(md.contains("宏观战绩总览") && md.contains("Bot 运行诊断"));
+    let html = std::fs::read_to_string(&pack.html_report_path).expect("read report.html");
+    assert!(html.contains("<svg") && html.contains("存活兵力总价值"));
+
+    // 4. Verify replay.ifrep.json loads back via Replay loader
+    let rep = ironfront_sim::load_replay_file(&pack.replay_path).expect("load exported replay");
+    assert_eq!(rep.total_ticks, 650);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn verify_mod_save_load_preserves_resources_ui_and_script_state() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let assets_dir = root.join("assets");
+    let demo_mod = ironfront_data::discover_mods(&root.join("mods"))
+        .into_iter()
+        .find(|m| m.manifest.id == "tactical_command_demo")
+        .expect("tactical_command_demo mod must exist");
+    let registry = DataRegistry::load_with_mod_roots(
+        &assets_dir,
+        &[(demo_mod.manifest, demo_mod.root_dir)],
+    )
+    .expect("Load tactical_command_demo mod");
+    let cp_slot = registry.resource_index("command_pts").expect("command_pts");
+
+    let mut world = SimWorld::new(100, 100, 999);
+    world.setup_default_skirmish(&registry);
+    assert_eq!(world.init_config.active_mods, vec!["tactical_command_demo".to_string()]);
+
+    // Run 35 ticks (>1.0s) so `on_match_start` + first `supply_tick` timer fire!
+    for _ in 0..35 {
+        world.step(&registry, 1.0 / 30.0);
+    }
+    let prog_before = world.mod_ui.get_progress("tactical_support", "charge_bar", 0.0);
+    assert!(prog_before > 0.04, "Expected supply_tick timer to advance charge_bar");
+    world.add_resource(FactionId::PLAYER, cp_slot, 3.0);
+    let cp_before = world.resource_amount(FactionId::PLAYER, cp_slot);
+
+    // Serialize -> Deserialize SaveGame JSON -> Restore with registry
+    let save = world.to_save_game("mod_roundtrip");
+    let json = serde_json::to_string(&save).expect("serialize mod SaveGame");
+    let parsed: ironfront_sim::SaveGame = serde_json::from_str(&json).expect("deserialize mod SaveGame");
+    let mut restored = SimWorld::from_save_game_with_registry(parsed, &registry);
+
+    // Multi-resources, Mod UI, Rhai vars/timers & started flag MUST all survive intact!
+    assert!((restored.resource_amount(FactionId::PLAYER, cp_slot) - cp_before).abs() < 0.01);
+    assert!(
+        restored
+            .mod_ui
+            .get_text("tactical_support", "supply_status", "")
+            .contains("卫星在线"),
+        "Mod UI label text must persist across Save/Load"
+    );
+    assert!(restored.script_engine.started, "Script `started` flag must persist");
+    assert!(!restored.script_engine.timers.is_empty(), "Script timers must persist");
+
+    // Step another 35 ticks: timer should CONTINUE advancing from saved progress (NOT reset via on_match_start!)
+    for _ in 0..35 {
+        restored.step(&registry, 1.0 / 30.0);
+    }
+    let prog_after = restored.mod_ui.get_progress("tactical_support", "charge_bar", 0.0);
+    assert!(
+        prog_after > prog_before + 0.03,
+        "Restored Rhai timer must continue advancing from {prog_before} -> got {prog_after}"
+    );
+}

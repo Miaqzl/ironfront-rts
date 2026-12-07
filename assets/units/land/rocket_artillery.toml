@@ -4,6 +4,7 @@ branch = "land"
 domain = "land"
 cost = 560.0
 build_time = 6.8
+transport_size = 2
 
 max_hp = 280.0
 armor = 6.0
@@ -11,28 +12,31 @@ armor_class = "medium"
 
 speed = 54.0
 turn_rate = 2.6
-radius = 13.0
+radius = 13.5
 sight_range = 285.0
 
 sprite_key = "rocket_artillery"
 sprite_move_key = "rocket_artillery_m"
 turret_sprite_key = "turret_mlrs"
-visual_size = 40.0
+visual_size = 48.0
 vfx_kind = "tank_treads"
 
 [[weapons]]
-name = "MLRS Volley"
+name = "Triple MLRS Volley"
 ammo = "mlrs_rocket"
-damage = 54.0
+mount_offset = [-3.33, 0.0]
+fire_mode = "alternating"
+barrel_delay = 0.09
+damage = 72.0
 armor_pen = 14.0
 range = 375.0
 cooldown = 3.4
-burst_count = 4
-burst_spread = 0.14
+burst_count = 3
+burst_spread = 0.12
 projectile_speed = 255.0
 splash_radius = 40.0
 ballistic_arc = 38.0
-inaccuracy_radius = 28.0
+inaccuracy_radius = 26.0
 projectile_kind = "missile"
 projectile_size = [9.5, 2.6]
 interceptable = true
@@ -40,13 +44,13 @@ can_hit_land = true
 can_hit_sea = true
 can_hit_air = false
 turret_turn_rate = 2.4
-muzzle_points = [[10.0, -5.5], [10.0, -1.8], [10.0, 1.8], [10.0, 5.5]]
-muzzle_flash_scale = 1.1
+muzzle_points = [[12.67, -4.4], [12.67, 0.0], [12.67, 4.4]]
+muzzle_flash_scale = 1.05
 recoil_distance = 2.0
 
 [[emitters]]
 name = "rear_exhaust"
-offset = [-14.0, -4.0]
+offset = [-18.67, -5.33]
 trigger = "moving"
 min_speed = 8.0
 interval = 0.20

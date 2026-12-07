@@ -96,6 +96,19 @@ impl IronfrontApp {
             return;
         }
 
+        if self.unload_armed {
+            self.unload_armed = false;
+            if !self.selected.is_empty() {
+                self.pending_cmds.push(SimCommand::UnloadTransport {
+                    faction: self.local_faction(),
+                    transports: self.selected.clone(),
+                    target: Some(world_pos),
+                });
+                self.audio.play_ui(SfxKind::OrderAck);
+            }
+            return;
+        }
+
         if self.attack_move_armed {
             self.attack_move_armed = false;
             if !self.selected.is_empty() {
@@ -118,11 +131,9 @@ impl IronfrontApp {
                     continue;
                 }
                 let u_fac = self.world.units.faction[idx];
-                // Allow clicking ANY visible unit (Player, Ally, OR Enemy!) to inspect status!
+                // Allow clicking ANY visible unit (Player, Ally, OR Enemy — respecting submarine stealth!) to inspect status!
                 if let Some(vf) = self.fog_perspective {
-                    if !self.world.is_ally(u_fac, vf)
-                        && !self.world.fog.is_visible(vf, self.world.units.pos[idx])
-                    {
+                    if !self.world.is_unit_visible_to(idx, vf, &self.registry) {
                         continue;
                     }
                 }
@@ -201,6 +212,7 @@ impl IronfrontApp {
         self.attack_move_armed = false;
         self.patrol_armed = false;
         self.patrol_placed_any = false;
+        self.unload_armed = false;
         if self.selected.is_empty() {
             return;
         }
@@ -208,16 +220,30 @@ impl IronfrontApp {
         let world_pos = self.camera.screen_to_world(self.mouse_screen);
 
         let mut clicked_enemy = None;
+        let mut clicked_friendly_transport = None;
         for idx in 0..self.world.units.len() {
-            if !self.world.units.alive[idx]
-                || !self.world.is_enemy(self.world.units.faction[idx], self.local_faction())
-            {
+            if !self.world.units.alive[idx] {
                 continue;
             }
-            let r = self.registry.get(self.world.units.def_id[idx]).radius + 10.0;
-            if self.world.units.pos[idx].distance(world_pos) <= r {
-                clicked_enemy = Some(self.world.units.unit_id(idx));
-                break;
+            let ufac = self.world.units.faction[idx];
+            let def = self.registry.get(self.world.units.def_id[idx]);
+            let r = def.radius + 10.0;
+            if self.world.units.pos[idx].distance(world_pos) > r {
+                continue;
+            }
+            if self.world.is_enemy(ufac, self.local_faction()) {
+                if self
+                    .fog_perspective
+                    .map_or(true, |vf| self.world.is_unit_visible_to(idx, vf, &self.registry))
+                {
+                    clicked_enemy = Some(self.world.units.unit_id(idx));
+                    break;
+                }
+            } else if self.world.is_ally(ufac, self.local_faction())
+                && self.world.units.build_completion[idx] >= 0.99
+                && def.transport_capacity > 0
+            {
+                clicked_friendly_transport = Some(self.world.units.unit_id(idx));
             }
         }
 
@@ -227,11 +253,26 @@ impl IronfrontApp {
         self.last_right_tap_time = now;
         self.last_right_tap_pos = self.mouse_screen;
 
+        let has_transportable_selected = self.selected.iter().any(|&uid| {
+            self.world.units.resolve(uid).is_some_and(|i| {
+                self.registry
+                    .get(self.world.units.def_id[i])
+                    .effective_transport_size()
+                    > 0
+            })
+        });
+
         if let Some(target) = clicked_enemy {
             self.pending_cmds.push(SimCommand::AttackTarget {
                 faction: self.local_faction(),
                 units: self.selected.clone(),
                 target,
+            });
+        } else if let (Some(transport), true) = (clicked_friendly_transport, has_transportable_selected) {
+            self.pending_cmds.push(SimCommand::LoadIntoTransport {
+                faction: self.local_faction(),
+                units: self.selected.clone(),
+                transport,
             });
         } else {
             let march_attack = is_double_right
@@ -319,11 +360,13 @@ impl IronfrontApp {
         if code == KeyCode::Escape {
             if self.placing_building.is_some()
                 || self.attack_move_armed
+                || self.unload_armed
                 || self.armed_ability.is_some()
                 || self.armed_mod_ui_action.is_some()
             {
                 self.placing_building = None;
                 self.attack_move_armed = false;
+                self.unload_armed = false;
                 self.armed_ability = None;
                 self.armed_mod_ui_action = None;
             } else if self.menu_state.sub_panel != MenuSubPanel::None {
@@ -356,6 +399,15 @@ impl IronfrontApp {
                     faction: self.local_faction(),
                     units: self.selected.clone(),
                 });
+            }
+        } else if code == KeyCode::KeyU {
+            if !self.selected.is_empty() {
+                self.pending_cmds.push(SimCommand::UnloadTransport {
+                    faction: self.local_faction(),
+                    transports: self.selected.clone(),
+                    target: None,
+                });
+                self.audio.play_ui(SfxKind::OrderAck);
             }
         } else if code_name == self.settings.key_attack_move {
             if !self.selected.is_empty() {

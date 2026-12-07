@@ -1,0 +1,17 @@
+id = "wall_segment"
+display_name = "装甲防壁"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [1, 1]
+cost = 45.0
+build_time = 1.4
+
+max_hp = 920.0
+armor = 28.0
+armor_class = "structure"
+
+radius = 14.5
+sight_range = 120.0
+sprite_key = "armored_wall"
+visual_size = 36.0

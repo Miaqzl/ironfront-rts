@@ -1,4 +1,5 @@
 mod submit;
+mod terrain_bake;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -85,6 +86,9 @@ pub struct WorldRenderer {
     pub(super) decal_scratch: Vec<ShapeInstance>,
     pub(super) sprite_scratch: Vec<SpriteInstance>,
     pub(super) overlay_scratch: Vec<ShapeInstance>,
+    /// Per-unit accumulated mechanical spin phase (rotors, propellers, hover fans, radar dishes)
+    /// so grounded aircraft propellers & idle hover fans stop cleanly instead of spinning while parked!
+    pub(super) unit_spin_phase: Vec<f32>,
     pub(super) elapsed: f32,
 }
 
@@ -148,6 +152,51 @@ impl WorldRenderer {
             ],
         });
 
+        let terrain_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("terrain_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let meta_nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("meta_linear_sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("nearest_pixel_sampler"),
             mag_filter: wgpu::FilterMode::Nearest,
@@ -163,28 +212,18 @@ impl WorldRenderer {
             ..Default::default()
         });
 
-        // 1. Continuous organic heightfield texture (R=elev, G=moist, B=ramp, A=lat)
-        let map = &world.map;
-        let mut terrain_rgba = vec![0u8; map.width * map.height * 4];
-        for y in 0..map.height {
-            let lat_u8 = ((y as f32 / map.height as f32) * 255.0) as u8;
-            for x in 0..map.width {
-                let i = y * map.width + x;
-                terrain_rgba[i * 4] = (map.elevation[i].clamp(0.0, 1.0) * 255.0) as u8;
-                terrain_rgba[i * 4 + 1] = (map.moisture[i].clamp(0.0, 1.0) * 255.0) as u8;
-                terrain_rgba[i * 4 + 2] = (map.ramp_mask[i].clamp(0.0, 1.0) * 255.0) as u8;
-                terrain_rgba[i * 4 + 3] = lat_u8;
-            }
-        }
-        let terrain_tex = device.create_texture_with_data(
+        // 1. Dual-texture 2.5D pixel-art terrain payload (authoritative meta + smooth SDF/shadow)
+        let baked_terrain = terrain_bake::bake_terrain_textures(&world.map);
+        let terrain_extent = wgpu::Extent3d {
+            width: baked_terrain.width,
+            height: baked_terrain.height,
+            depth_or_array_layers: 1,
+        };
+        let terrain_meta_tex = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
-                label: Some("terrain_tex"),
-                size: wgpu::Extent3d {
-                    width: map.width as u32,
-                    height: map.height as u32,
-                    depth_or_array_layers: 1,
-                },
+                label: Some("terrain_meta_tex"),
+                size: terrain_extent,
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -193,20 +232,45 @@ impl WorldRenderer {
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &terrain_rgba,
+            &baked_terrain.meta_rgba,
+        );
+        let terrain_smooth_tex = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("terrain_smooth_tex"),
+                size: terrain_extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &baked_terrain.smooth_rgba,
         );
         let terrain_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain_bg"),
-            layout: &tex_bgl,
+            layout: &terrain_bgl,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(
-                        &terrain_tex.create_view(&Default::default()),
+                        &terrain_meta_tex.create_view(&Default::default()),
                     ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&meta_nearest_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &terrain_smooth_tex.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
                     resource: wgpu::BindingResource::Sampler(&linear_terrain_sampler),
                 },
             ],
@@ -258,7 +322,7 @@ impl WorldRenderer {
         });
         let terrain_pl_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("terrain_pl_layout"),
-            bind_group_layouts: &[&camera_bgl, &tex_bgl],
+            bind_group_layouts: &[&camera_bgl, &terrain_bgl],
             push_constant_ranges: &[],
         });
         let terrain_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -444,9 +508,14 @@ impl WorldRenderer {
             label: Some("fog_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/fog.wgsl").into()),
         });
+        let fog_pl_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fog_pl_layout"),
+            bind_group_layouts: &[&camera_bgl, &tex_bgl],
+            push_constant_ranges: &[],
+        });
         let fog_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("fog_pipeline"),
-            layout: Some(&terrain_pl_layout),
+            layout: Some(&fog_pl_layout),
             vertex: wgpu::VertexState {
                 module: &fog_shader,
                 entry_point: Some("vs_main"),
@@ -488,6 +557,7 @@ impl WorldRenderer {
             decal_scratch: Vec::with_capacity(16_384),
             sprite_scratch: Vec::with_capacity(32_768),
             overlay_scratch: Vec::with_capacity(32_768),
+            unit_spin_phase: Vec::with_capacity(1024),
             elapsed: 0.0,
         }
     }

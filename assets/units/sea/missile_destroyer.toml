@@ -2,6 +2,7 @@ id = "missile_destroyer"
 display_name = "导弹驱逐舰"
 branch = "sea"
 domain = "sea"
+reveals_submerged = true
 cost = 540.0
 build_time = 6.5
 
@@ -10,35 +11,62 @@ armor = 13.0
 armor_class = "medium"
 
 speed = 78.0
+mass = 120.0
 turn_rate = 2.4
-radius = 15.0
-sight_range = 345.0
+radius = 18.5
+sight_range = 365.0
 
 sprite_key = "missile_destroyer"
-visual_size = 48.0
+visual_size = 72.0
 vfx_kind = "naval_light_wake"
 
 [point_defense]
-range = 165.0
-cooldown = 0.40
+range = 175.0
+cooldown = 0.38
 burst = 1
 beam_color = [1.0, 0.85, 0.35, 1.0]
 
 [[weapons]]
-name = "Anti-Ship/AA VLS"
-ammo = "anti_ship_missile"
-turret_id = "vls_launcher"
+name = "Midship 57mm Naval Gun"
+ammo = "autocannon_35mm"
+turret_id = "deck_gun"
 render_order = 2
-mount_offset = [3.0, 0.0]
-turret_sprite_key = "turret_mlrs"
-turret_scale = 0.48
-damage = 64.0
-armor_pen = 16.0
-range = 315.0
-cooldown = 1.65
+mount_offset = [1.93, 0.0]
+turret_sprite_key = "turret_mg"
+turret_scale = 0.42
+fire_mode = "alternating"
+barrel_delay = 0.09
+damage = 16.0
+armor_pen = 10.0
+range = 245.0
+cooldown = 0.52
 burst_count = 2
-burst_spread = 0.09
-projectile_speed = 320.0
+burst_spread = 0.04
+projectile_speed = 580.0
+projectile_kind = "bullet"
+projectile_size = [6.5, 1.8]
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+turret_turn_rate = 5.2
+muzzle_points = [[13.5, -2.31], [13.5, 2.31]]
+muzzle_flash_scale = 0.85
+
+[[weapons]]
+name = "Bow 12-Cell VLS"
+ammo = "anti_ship_missile"
+turret_id = "bow_vls"
+render_order = 1
+mount_offset = [18.0, 0.0]
+fire_mode = "alternating"
+barrel_delay = 0.14
+damage = 62.0
+armor_pen = 16.0
+range = 325.0
+cooldown = 1.75
+burst_count = 2
+burst_spread = 0.08
+projectile_speed = 330.0
 splash_radius = 18.0
 projectile_kind = "missile"
 interceptable = true
@@ -46,4 +74,6 @@ can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
 can_hit_submerged = true
-muzzle_offset = 10.0
+turret_turn_rate = 0.0
+muzzle_points = [[19.29, -3.6], [19.29, 3.6]]
+muzzle_flash_scale = 0.90

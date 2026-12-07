@@ -4,6 +4,7 @@ branch = "land"
 domain = "land"
 cost = 420.0
 build_time = 5.5
+transport_size = 2
 
 max_hp = 580.0
 armor = 18.0
@@ -11,13 +12,13 @@ armor_class = "heavy"
 
 speed = 66.0
 turn_rate = 3.0
-radius = 13.0
+radius = 13.5
 sight_range = 255.0
 
 sprite_key = "main_battle_tank"
 sprite_move_key = "main_battle_tank_m"
 turret_sprite_key = "turret_tank"
-visual_size = 40.0
+visual_size = 46.0
 vfx_kind = "tank_treads"
 
 [[weapons]]
@@ -35,7 +36,7 @@ can_hit_land = true
 can_hit_sea = true
 can_hit_air = false
 turret_turn_rate = 3.5
-muzzle_points = [[19.0, 0.0]]
+muzzle_points = [[22.36, 0.0]]
 muzzle_flash_scale = 1.25
 recoil_distance = 4.2
 recoil_recover_speed = 13.0
@@ -46,7 +47,7 @@ casing_effect = "brass_casing"
 # Twin rear radiator grille exhaust emitters (diesel puffs while driving, warm heat shimmer while idling!)
 [[emitters]]
 name = "rear_radiator_left"
-offset = [-15.0, -5.5]
+offset = [-19.17, -7.03]
 trigger = "moving"
 min_speed = 8.0
 interval = 0.16
@@ -56,7 +57,7 @@ scale = 0.85
 
 [[emitters]]
 name = "rear_radiator_right"
-offset = [-15.0, 5.5]
+offset = [-19.17, 7.03]
 trigger = "moving"
 min_speed = 8.0
 interval = 0.16
@@ -66,7 +67,7 @@ scale = 0.85
 
 [[emitters]]
 name = "engine_idle_heat"
-offset = [-13.0, 0.0]
+offset = [-16.61, 0.0]
 trigger = "idle"
 interval = 0.42
 dir_angle_deg = 180.0
@@ -75,7 +76,7 @@ scale = 0.9
 
 [[emitters]]
 name = "hull_damage_smoke"
-offset = [-4.0, 0.0]
+offset = [-5.11, 0.0]
 trigger = "damaged_below"
 hp_threshold = 0.55
 interval = 0.22
@@ -85,7 +86,7 @@ scale = 1.0
 
 [[emitters]]
 name = "hull_damage_sparks"
-offset = [2.0, 2.0]
+offset = [2.56, 2.56]
 trigger = "damaged_below"
 hp_threshold = 0.28
 interval = 0.35

@@ -215,6 +215,9 @@ pub fn generate_vfx_sprites() -> Vec<(&'static str, usize, usize, Vec<u8>)> {
     // 9. Strategic Resource Vein Ore Deposit (64x64)
     push("fx_resource_vein", draw_resource_vein());
 
+    // 10. 14 Pixel-Art Movement Treads, Footprints, Naval Bow-Waves, Sea Foam, Water Ripples & Air Wash
+    crate::vfx_sprites_env::append_env_vfx_sprites(&mut out);
+
     out
 }
 

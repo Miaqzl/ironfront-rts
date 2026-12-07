@@ -10,115 +10,109 @@ armor = 26.0
 armor_class = "super_heavy"
 
 speed = 50.0
+mass = 450.0
 acceleration = 3.2
 turn_rate = 1.9
-radius = 22.0
-sight_range = 370.0
+radius = 25.5
+sight_range = 385.0
 
 sprite_key = "heavy_battleship"
-visual_size = 68.0
+visual_size = 100.0
 vfx_kind = "naval_heavy_wake"
 
-# Forward Triple 406mm Main Turret (mounted on foredeck barbette, staggered alternating fire!)
+# Main Central Triple 406mm Turret (perfectly seated on the central oval barbette, staggered 3-barrel salvo!)
 [[weapons]]
-name = "Forward Triple 406mm"
+name = "Main Triple 406mm"
 ammo = "naval_406mm_he"
-turret_id = "main_front"
+turret_id = "main_battery"
 render_order = 2
-mount_offset = [16.0, 0.0]
+mount_offset = [-1.97, 0.0]
 turret_sprite_key = "turret_battleship"
-turret_scale = 0.60
+turret_scale = 0.84
 fire_mode = "alternating"
-barrel_delay = 0.14
+barrel_delay = 0.12
 barrel_fire_order = [0, 2, 1]
-damage = 135.0
-armor_pen = 26.0
-range = 395.0
-cooldown = 2.30
-burst_count = 1
+damage = 115.0
+armor_pen = 28.0
+range = 410.0
+cooldown = 2.45
+burst_count = 3
 burst_spread = 0.04
 projectile_speed = 420.0
 splash_radius = 34.0
 ballistic_arc = 22.0
 inaccuracy_radius = 12.0
 projectile_kind = "shell"
-projectile_size = [13.5, 3.6]
+projectile_size = [11.5, 3.0]
 interceptable = true
 can_hit_land = true
 can_hit_sea = true
 can_hit_air = false
 turret_turn_rate = 2.2
-muzzle_points = [[16.0, -3.5], [16.0, 0.0], [16.0, 3.5]]
-muzzle_flash_scale = 1.55
+muzzle_points = [[34.21, -6.84], [34.21, 0.0], [34.21, 6.84]]
+muzzle_flash_scale = 1.45
 recoil_distance = 5.5
 recoil_recover_speed = 10.0
-hull_kick = 1.4
+hull_kick = 1.5
 
-# Rear Triple 406mm Main Turret (mounted on stern barbette, independent targeting!)
+# Forward Deck Twin AA Battery
 [[weapons]]
-name = "Rear Triple 406mm"
-ammo = "naval_406mm_he"
-turret_id = "main_rear"
-render_order = 2
-mount_offset = [-15.0, 0.0]
-turret_sprite_key = "turret_battleship"
-turret_scale = 0.60
-fire_mode = "alternating"
-barrel_delay = 0.14
-barrel_fire_order = [0, 2, 1]
-damage = 135.0
-armor_pen = 26.0
-range = 395.0
-cooldown = 2.30
-burst_count = 1
-burst_spread = 0.04
-projectile_speed = 420.0
-splash_radius = 34.0
-ballistic_arc = 22.0
-inaccuracy_radius = 12.0
-projectile_kind = "shell"
-projectile_size = [13.5, 3.6]
-interceptable = true
-can_hit_land = true
-can_hit_sea = true
-can_hit_air = false
-turret_turn_rate = 2.2
-muzzle_points = [[16.0, -3.5], [16.0, 0.0], [16.0, 3.5]]
-muzzle_flash_scale = 1.55
-recoil_distance = 5.5
-recoil_recover_speed = 10.0
-hull_kick = 1.4
-
-# Independent Midship Anti-Air Autocannon Turret (sits on top of bridge, targets aircraft!)
-[[weapons]]
-name = "Deck AA Battery"
+name = "Foredeck AA Battery"
 ammo = "rotary_20mm"
-turret_id = "aa_top"
+turret_id = "aa_fore"
 render_order = 3
-mount_offset = [0.0, 0.0]
+mount_offset = [23.68, 0.0]
 turret_sprite_key = "turret_mg"
-turret_scale = 0.38
+turret_scale = 0.34
 fire_mode = "alternating"
-damage = 12.0
+barrel_delay = 0.07
+damage = 11.0
 armor_pen = 6.0
 range = 265.0
-cooldown = 0.28
-burst_count = 1
+cooldown = 0.34
+burst_count = 2
 burst_spread = 0.05
 projectile_speed = 620.0
 projectile_kind = "bullet"
-projectile_size = [5.5, 1.5]
+projectile_size = [5.2, 1.4]
 can_hit_land = false
 can_hit_sea = false
 can_hit_air = true
-turret_turn_rate = 6.0
-muzzle_points = [[9.0, -1.8], [9.0, 1.8]]
-muzzle_flash_scale = 0.70
+turret_turn_rate = 6.2
+muzzle_points = [[11.84, -2.11], [11.84, 2.11]]
+muzzle_flash_scale = 0.65
+
+# Stern Bridge Twin AA Battery
+[[weapons]]
+name = "Stern AA Battery"
+ammo = "rotary_20mm"
+turret_id = "aa_stern"
+render_order = 3
+mount_offset = [-26.32, 0.0]
+turret_sprite_key = "turret_mg"
+turret_scale = 0.34
+fire_mode = "alternating"
+barrel_delay = 0.07
+damage = 11.0
+armor_pen = 6.0
+range = 265.0
+cooldown = 0.34
+burst_count = 2
+burst_spread = 0.05
+projectile_speed = 620.0
+projectile_kind = "bullet"
+projectile_size = [5.2, 1.4]
+can_hit_land = false
+can_hit_sea = false
+can_hit_air = true
+turret_turn_rate = 6.2
+muzzle_points = [[11.84, -2.11], [11.84, 2.11]]
+muzzle_flash_scale = 0.65
 
 # ── 双烟囱排烟 / 战损起火 ──
 [[emitters]]
 name = "funnel_port_exhaust"
-offset = [-4.5, -2.5]
+offset = [-5.92, -3.29]
 trigger = "moving"
 min_speed = 6.0
 interval = 0.24
@@ -129,7 +123,7 @@ min_zoom = 0.40
 
 [[emitters]]
 name = "funnel_starboard_exhaust"
-offset = [-4.5, 2.5]
+offset = [-5.92, 3.29]
 trigger = "moving"
 min_speed = 6.0
 interval = 0.24
@@ -140,7 +134,7 @@ min_zoom = 0.40
 
 [[emitters]]
 name = "boiler_idle_vent"
-offset = [-4.5, 0.0]
+offset = [-5.92, 0.0]
 trigger = "idle"
 interval = 0.55
 dir_angle_deg = 180.0
@@ -150,7 +144,7 @@ min_zoom = 0.55
 
 [[emitters]]
 name = "hull_damage_smoke"
-offset = [2.0, -1.5]
+offset = [2.63, -1.97]
 trigger = "damaged_below"
 hp_threshold = 0.55
 interval = 0.22
@@ -161,7 +155,7 @@ min_zoom = 0.30
 
 [[emitters]]
 name = "hull_damage_sparks"
-offset = [-2.0, 2.0]
+offset = [-2.63, 2.63]
 trigger = "damaged_below"
 hp_threshold = 0.30
 interval = 0.28

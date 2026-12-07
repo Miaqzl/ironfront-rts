@@ -1,5 +1,5 @@
 use glam::Vec2;
-use ironfront_core::{angle_to_vec2, FactionId, FlightState, TerrainType};
+use ironfront_core::{angle_to_vec2, visual_vertical_lift, FactionId, FlightState, TerrainType};
 use ironfront_data::{DataRegistry, EffectTemplate, EmitterTrigger, TrailStyle};
 use ironfront_sim::SimWorld;
 
@@ -126,7 +126,8 @@ impl VfxSystem {
             let hull_fwd = angle_to_vec2(heading);
             let hull_right = Vec2::new(-hull_fwd.y, hull_fwd.x);
             let alt = world.units.altitude[idx];
-            let draw_pos = pos + Vec2::new(0.0, -alt * 0.35);
+            let ground_tier = world.map.tier_at_world(pos);
+            let draw_pos = pos + Vec2::new(0.0, -visual_vertical_lift(alt, ground_tier));
             let comp = world.units.build_completion[idx];
             let max_hp = world.units.effective_max_hp(idx, def, registry).max(1.0);
             let hp_frac = world.units.hp[idx] / max_hp;
@@ -323,23 +324,29 @@ impl VfxSystem {
                     }
                     TrailStyle::MissilePlume => {
                         let sv = (self.rng.next_f32() * 3.0) as u8;
-                        // Bright flickering rocket exhaust flame + thick curling white smoke plume!
-                        self.push_particle(Particle {
-                            pos: draw_p - p.vel.normalize_or_zero() * 5.0,
-                            vel: angle_to_vec2(back_ang) * 28.0,
+                        let fv = (self.rng.next_f32() * 3.0) as u8;
+                        let pdir = p.vel.normalize_or_zero();
+                        // Crisp pixel-art Mach-diamond rocket thruster flame (NO plain orange circle!)
+                        self.push_sprite_fx(SpriteEffect {
+                            pos: draw_p - pdir * 7.0,
+                            vel: angle_to_vec2(back_ang) * 26.0,
+                            drag: 2.5,
                             angle: fwd_ang,
-                            size: Vec2::splat(3.2),
-                            grow: -6.0,
-                            color: [1.0, 0.76, 0.24, 0.95],
+                            spin: 0.0,
+                            size: Vec2::new(11.0, 6.0),
+                            grow: -14.0,
+                            tint: [1.0, 0.95, 0.85, 0.95],
                             life: 0.08,
                             max_life: 0.08,
-                            shape: 0,
+                            anim: SpriteAnimKind::JetFlame(fv),
+                            custom_key: None,
+                            fade_out: true,
                         });
                         let v_ang = back_ang + self.rng.range_f32(-0.3, 0.3);
                         let rang = self.rng.range_f32(0.0, std::f32::consts::TAU);
                         let rspin = self.rng.range_f32(-1.8, 1.8);
                         self.push_sprite_fx(SpriteEffect {
-                            pos: draw_p - p.vel.normalize_or_zero() * 6.0,
+                            pos: draw_p - pdir * 7.5,
                             vel: angle_to_vec2(v_ang) * 18.0,
                             drag: 2.5,
                             angle: rang,
@@ -356,20 +363,24 @@ impl VfxSystem {
                         trail_emitted += 1;
                     }
                     TrailStyle::TorpedoBubbles => {
-                        // Subsurface white rising bubble stream!
+                        // Crisp pixel-art subsurface rising bubble cluster stream (NO geometric ring!)
                         let ox = self.rng.range_f32(-2.0, 2.0);
                         let oy = self.rng.range_f32(-2.0, 2.0);
-                        let bsz = self.rng.range_f32(2.4, 4.2);
-                        self.push_particle(Particle {
+                        let rang = self.rng.range_f32(0.0, std::f32::consts::TAU);
+                        self.push_sprite_decal(SpriteEffect {
                             pos: draw_p + Vec2::new(ox, oy),
                             vel: angle_to_vec2(back_ang) * 12.0,
-                            angle: 0.0,
-                            size: Vec2::splat(bsz),
-                            grow: 3.5,
-                            color: [0.84, 0.96, 1.0, 0.62],
-                            life: 0.55,
-                            max_life: 0.55,
-                            shape: 1,
+                            drag: 1.8,
+                            angle: rang,
+                            spin: 0.5,
+                            size: Vec2::splat(7.5),
+                            grow: 4.5,
+                            tint: [0.88, 0.98, 1.0, 0.70],
+                            life: 0.65,
+                            max_life: 0.65,
+                            anim: SpriteAnimKind::Static("fx_bubble_cluster"),
+                            custom_key: None,
+                            fade_out: true,
                         });
                         trail_emitted += 1;
                     }

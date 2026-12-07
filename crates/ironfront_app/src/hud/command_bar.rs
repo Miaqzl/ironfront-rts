@@ -122,17 +122,18 @@ pub(super) fn draw_command_panel(
                     });
                 });
 
+                let comp = world.units.build_completion[first_idx];
                 let extra_status = if def.domain == MovementDomain::Air {
                     match world.units.flight_state[first_idx] {
-                        FlightState::Grounded => "停机待命",
-                        FlightState::TakingOff => "起飞爬升",
-                        FlightState::Airborne => "巡航高空",
-                        FlightState::Landing => "降落中",
+                        FlightState::Grounded => "停机待命".to_string(),
+                        FlightState::TakingOff => "起飞爬升".to_string(),
+                        FlightState::Airborne => "巡航高空".to_string(),
+                        FlightState::Landing => "降落中".to_string(),
                     }
-                } else if world.units.build_completion[first_idx] < 0.99 {
-                    "施工中"
+                } else if comp < 0.99 {
+                    format!("施工中 {:.0}%", comp * 100.0)
                 } else {
-                    ""
+                    String::new()
                 };
                 let max_sh = def.shield.as_ref().map_or(0.0, |s| s.max_shield);
                 let w_info = def
@@ -158,16 +159,7 @@ pub(super) fn draw_command_panel(
                 );
             });
 
-        // Under-construction progress bar
         let comp = world.units.build_completion[first_idx];
-        if comp < 0.99 {
-            ui.add_space(3.0);
-            ui.add(
-                egui::ProgressBar::new(comp)
-                    .text(format!("建造进度: {:.0}%", comp * 100.0))
-                    .fill(pal.amber),
-            );
-        }
 
         if !is_controllable {
             ui.add_space(4.0);
@@ -207,6 +199,80 @@ pub(super) fn draw_command_panel(
                         actions.push(HudAction::StopUnits);
                     }
                     ui.end_row();
+                });
+        }
+
+        // Transport Cargo Bay Panel (shows capacity, passenger list, and Unload / Airdrop controls!)
+        if def.transport_capacity > 0 && comp >= 0.99 {
+            ui.add_space(4.0);
+            let used = world.units.used_cargo_slots(first_idx, registry);
+            let cap = def.transport_capacity;
+            let passengers = world.units.cargo.get(first_idx);
+            let p_count = passengers.map_or(0, Vec::len);
+            egui::Frame::none()
+                .fill(Color32::from_rgb(20, 32, 26))
+                .stroke(Stroke::new(1.0_f32, pal.border_inner))
+                .inner_margin(egui::Margin::symmetric(6.0, 5.0))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("🚚 载员舱: {used}/{cap} 格 ({p_count} 单位)"))
+                            .size(12.0)
+                            .strong()
+                            .color(if used > 0 { pal.green } else { pal.muted }),
+                    );
+                    if let Some(list) = passengers {
+                        if !list.is_empty() {
+                            let mut counts: Vec<(&str, usize)> = Vec::new();
+                            for p in list {
+                                let name = registry.get(p.def_id).display_name.as_str();
+                                if let Some(entry) = counts.iter_mut().find(|(n, _)| *n == name) {
+                                    entry.1 += 1;
+                                } else {
+                                    counts.push((name, 1));
+                                }
+                            }
+                            let summary = counts
+                                .iter()
+                                .map(|(n, c)| format!("{n}×{c}"))
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            ui.label(RichText::new(summary).size(10.5).color(pal.text));
+                        } else {
+                            ui.label(
+                                RichText::new("选中陆军后右键点击此运输单位即可登舱")
+                                    .size(10.0)
+                                    .color(pal.muted),
+                            );
+                        }
+                    }
+                    ui.add_space(3.0);
+                    let any_loaded = selected.iter().any(|&uid| {
+                        world.units.resolve(uid).is_some_and(|i| {
+                            i < world.units.cargo.len() && !world.units.cargo[i].is_empty()
+                        })
+                    });
+                    ui.horizontal(|ui| {
+                        let bw = (cell_w - 6.0).max(76.0);
+                        if ui
+                            .add_enabled(
+                                any_loaded,
+                                egui::Button::new("📤 卸载 (U)").min_size(EguiVec2::new(bw, 26.0)),
+                            )
+                            .clicked()
+                        {
+                            actions.push(HudAction::UnloadTransportHere);
+                        }
+                        if ui
+                            .add_enabled(
+                                any_loaded,
+                                egui::Button::new("🎯 指定点空投")
+                                    .min_size(EguiVec2::new(bw, 26.0)),
+                            )
+                            .clicked()
+                        {
+                            actions.push(HudAction::ArmUnloadTarget);
+                        }
+                    });
                 });
         }
 
@@ -304,10 +370,30 @@ pub(super) fn draw_command_panel(
                             } else if resp.secondary_clicked() && queued_cnt > 0 {
                                 actions.push(HudAction::CancelUnitMulti { def_id: pid });
                             }
-                            resp.on_hover_text(format!(
-                                "{} (${:.0} | {:.1}s)\n左键: 所有选中工厂各 +1\nShift+左键: 各 +5\n右键: 所有选中工厂各取消 1 个并 100% 退款",
-                                pdef.display_name, pdef.cost, pdef.build_time
-                            ));
+                            let mut specs = format!(
+                                "{} (${:.0} | {:.1}s)\n生命: {:.0} | 护甲: {:.0} | 速度: {:.0}",
+                                pdef.display_name, pdef.cost, pdef.build_time, pdef.max_hp, pdef.armor, pdef.speed
+                            );
+                            if let Some(w) = pdef.weapons.first() {
+                                specs.push_str(&format!(
+                                    "\n主武器: {} (伤:{:.0}×{} 射:{:.0})",
+                                    w.name, w.damage, w.burst_count, w.range
+                                ));
+                            }
+                            if pdef.transport_capacity > 0 {
+                                specs.push_str(&format!(
+                                    "\n运输容量: {} 格 (选中陆军右键登舱，U键卸载)",
+                                    pdef.transport_capacity
+                                ));
+                            }
+                            if pdef.build_power > 0.0 {
+                                specs.push_str(&format!("\n工程能力: {:.0} (可建造与自动维修)", pdef.build_power));
+                            }
+                            if pdef.reveals_submerged {
+                                specs.push_str("\n反潜/雷达侦测: 可探测水下潜艇");
+                            }
+                            specs.push_str("\n左键: +1 | Shift+左键: +5 | 右键: 取消退款");
+                            resp.on_hover_text(specs);
                             if i % 2 == 1 {
                                 ui.end_row();
                             }
@@ -338,16 +424,34 @@ pub(super) fn draw_command_panel(
                             if resp.clicked() {
                                 actions.push(HudAction::StartPlaceBuilding(bid));
                             }
-                            resp.on_hover_text(format!(
-                                "{} (${:.0}){}",
-                                bdef.display_name,
-                                bdef.cost,
-                                if bdef.requires_resource_node {
-                                    "\n必须建造在地图绿色战略矿脉坑上！"
-                                } else {
-                                    "\n左键放置 / 拖拽一字连建 / Shift连续摆放"
-                                }
-                            ));
+                            let mut bspecs = format!(
+                                "{} (${:.0} | {:.1}s)\n生命: {:.0} | 护甲: {:.0}",
+                                bdef.display_name, bdef.cost, bdef.build_time, bdef.max_hp, bdef.armor
+                            );
+                            if let Some(w) = bdef.weapons.first() {
+                                bspecs.push_str(&format!(
+                                    "\n火力: {} (伤:{:.0}×{} 射:{:.0})",
+                                    w.name, w.damage, w.burst_count, w.range
+                                ));
+                            }
+                            if bdef.auto_repair_rate > 0.0 {
+                                bspecs.push_str(&format!(
+                                    "\n自动维修: {:.0}/s (半径 {:.0}, 同步双目标)",
+                                    bdef.auto_repair_rate, bdef.auto_repair_radius
+                                ));
+                            }
+                            if bdef.reveals_submerged {
+                                bspecs.push_str(&format!(
+                                    "\n战略雷达: 视野 {:.0} + 探测水下潜艇",
+                                    bdef.sight_range
+                                ));
+                            }
+                            if bdef.requires_resource_node {
+                                bspecs.push_str("\n必须建造在地图绿色战略矿脉坑上！");
+                            } else {
+                                bspecs.push_str("\n左键放置 / 拖拽一字连建 / Shift连续摆放");
+                            }
+                            resp.on_hover_text(bspecs);
                             if i % 2 == 1 {
                                 ui.end_row();
                             }

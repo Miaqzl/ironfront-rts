@@ -203,7 +203,7 @@ impl SpriteAtlas {
 
         // 2. Dynamic Shelf Packer (handles arbitrary mixed resolutions!)
         raw_sprites.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
-        let atlas_w: usize = 2048;
+        let atlas_w: usize = 4096;
         let pad: usize = 2;
         let mut cursor_x = pad;
         let mut cursor_y = pad;

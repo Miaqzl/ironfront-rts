@@ -284,13 +284,17 @@ fn compute_weighted_flow_field(
                 }
                 let ux = nx as usize;
                 let uy = ny as usize;
-                if !occ.is_tile_passable(map, domain, ux, uy) {
+                if !occ.is_tile_passable(map, domain, ux, uy)
+                    || !map.can_step_between(domain, (x, y), (ux, uy))
+                {
                     continue;
                 }
-                // Prevent diagonal corner cutting through cliffs, water, or building corners!
+                // Prevent diagonal corner cutting through cliffs, water, tier jumps, or building corners!
                 if dx != 0 && dy != 0 {
                     if !occ.is_tile_passable(map, domain, ux, y)
                         || !occ.is_tile_passable(map, domain, x, uy)
+                        || !map.can_step_between(domain, (x, y), (ux, y))
+                        || !map.can_step_between(domain, (x, y), (x, uy))
                     {
                         continue;
                     }

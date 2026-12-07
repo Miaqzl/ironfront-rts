@@ -14,38 +14,68 @@ armor_class = "aircraft"
 
 speed = 112.0
 turn_rate = 4.2
-radius = 12.5
+radius = 13.5
 sight_range = 305.0
 
 sprite_key = "assault_gunship"
 turret_sprite_key = "rotor_blades"
-visual_size = 40.0
+visual_size = 48.0
 vfx_kind = "rotor_wash"
 
 [[weapons]]
-name = "Hellfire Rockets"
+name = "Chin 20mm Rotary Cannon"
+ammo = "rotary_20mm"
+turret_id = "chin_cannon"
+fire_mode = "alternating"
+barrel_delay = 0.07
+damage = 11.0
+armor_pen = 6.0
+range = 210.0
+cooldown = 0.55
+burst_count = 3
+burst_spread = 0.06
+projectile_speed = 610.0
+projectile_kind = "bullet"
+projectile_size = [5.2, 1.4]
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = true
+turret_fixed = true
+firing_arc_deg = 42.0
+turret_turn_rate = 0.0
+muzzle_points = [[21.47, 0.0]]
+muzzle_flash_scale = 0.78
+
+[[weapons]]
+name = "Wingtip Hellfire Pods"
 ammo = "anti_ship_missile"
-damage = 42.0
-armor_pen = 16.0
-range = 225.0
-cooldown = 1.20
+turret_id = "wing_pods"
+fire_mode = "alternating"
+barrel_delay = 0.14
+damage = 44.0
+armor_pen = 18.0
+range = 235.0
+cooldown = 1.65
 burst_count = 2
-burst_spread = 0.09
-projectile_speed = 380.0
+burst_spread = 0.06
+projectile_speed = 385.0
 splash_radius = 16.0
 projectile_kind = "missile"
 interceptable = true
 can_hit_land = true
 can_hit_sea = true
-can_hit_air = true
+can_hit_air = false
+turret_fixed = true
+firing_arc_deg = 36.0
 turret_turn_rate = 0.0
-muzzle_offset = 14.0
+muzzle_points = [[5.05, -13.26], [5.05, 13.26]]
+muzzle_flash_scale = 0.90
 
 # ── 翼尖红绿航行灯 & 尾梁白闪灯 + 战损黑烟 ──
 [[attachments]]
 name = "port_nav_light"
-offset = [-1.5, -11.5]
-size = [3.2, 3.2]
+offset = [-1.89, -14.53]
+size = [4.04, 4.04]
 render_order = 4
 mode = "blink"
 blink_freq = 1.4
@@ -54,8 +84,8 @@ shape_color = [1.0, 0.22, 0.18, 0.95]
 
 [[attachments]]
 name = "starboard_nav_light"
-offset = [-1.5, 11.5]
-size = [3.2, 3.2]
+offset = [-1.89, 14.53]
+size = [4.04, 4.04]
 render_order = 4
 mode = "blink"
 blink_freq = 1.4
@@ -64,8 +94,8 @@ shape_color = [0.22, 1.0, 0.38, 0.95]
 
 [[attachments]]
 name = "tail_strobe"
-offset = [-14.0, 0.0]
-size = [2.8, 2.8]
+offset = [-17.68, 0.0]
+size = [3.54, 3.54]
 render_order = 4
 mode = "blink"
 blink_freq = 2.0
@@ -74,7 +104,7 @@ shape_color = [0.95, 0.97, 1.0, 0.9]
 
 [[emitters]]
 name = "engine_damage_smoke"
-offset = [-3.0, 0.0]
+offset = [-3.79, 0.0]
 trigger = "damaged_below"
 hp_threshold = 0.55
 interval = 0.18

@@ -14,7 +14,7 @@ armor_class = "structure"
 radius = 22.0
 sight_range = 265.0
 sprite_key = "shield_generator"
-visual_size = 56.0
+visual_size = 62.0
 
 [shield]
 max_shield = 1800.0

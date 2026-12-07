@@ -342,6 +342,19 @@ pub enum SimCommand {
         #[serde(default)]
         target_pos: Option<Vec2>,
     },
+    /// Order land/amphibious units to board a friendly transport (`transport_capacity > 0`).
+    LoadIntoTransport {
+        faction: FactionId,
+        units: Vec<UnitId>,
+        transport: UnitId,
+    },
+    /// Order friendly transport(s) to unload carried cargo (at `target` or immediately in-place).
+    UnloadTransport {
+        faction: FactionId,
+        transports: Vec<UnitId>,
+        #[serde(default)]
+        target: Option<Vec2>,
+    },
     SpawnStressArmy {
         faction: FactionId,
         center: Vec2,

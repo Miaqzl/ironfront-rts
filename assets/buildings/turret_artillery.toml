@@ -1,0 +1,45 @@
+id = "turret_artillery"
+display_name = "重型曲射炮塔"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [2, 2]
+cost = 860.0
+build_time = 9.0
+
+max_hp = 880.0
+armor = 16.0
+armor_class = "structure"
+
+radius = 24.0
+sight_range = 380.0
+sprite_key = "heavy_indirect_turret_base"
+visual_size = 62.0
+
+[[weapons]]
+name = "203mm Siege Howitzer"
+ammo = "artillery_203mm"
+turret_id = "howitzer"
+render_order = 2
+mount_offset = [0.0, 0.0]
+turret_sprite_key = "heavy_indirect_turret_head"
+turret_scale = 0.91
+damage = 195.0
+armor_pen = 26.0
+range = 560.0
+cooldown = 3.8
+projectile_speed = 340.0
+splash_radius = 48.0
+ballistic_arc = 54.0
+inaccuracy_radius = 18.0
+projectile_kind = "shell"
+projectile_size = [12.0, 3.2]
+interceptable = true
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = false
+turret_turn_rate = 1.6
+muzzle_points = [[27.0, 0.0]]
+muzzle_flash_scale = 1.55
+recoil_distance = 6.0
+recoil_recover_speed = 8.5

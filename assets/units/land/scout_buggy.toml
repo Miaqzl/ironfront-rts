@@ -11,7 +11,7 @@ armor_class = "light"
 
 speed = 124.0
 turn_rate = 5.2
-radius = 10.0
+radius = 10.5
 sight_range = 320.0
 
 sprite_key = "scout_buggy"
@@ -34,5 +34,5 @@ projectile_size = [6.0, 1.6]
 can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
-muzzle_points = [[12.5, -2.0], [12.5, 2.0]]
+muzzle_points = [[12.0, -2.06], [12.0, 2.06]]
 muzzle_flash_scale = 0.72

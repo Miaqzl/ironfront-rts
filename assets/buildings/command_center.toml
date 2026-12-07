@@ -16,7 +16,7 @@ armor_class = "structure"
 radius = 34.0
 sight_range = 425.0
 sprite_key = "command_center"
-visual_size = 82.0
+visual_size = 122.0
 
 [shield]
 max_shield = 1200.0
@@ -41,13 +41,13 @@ projectile_kind = "laser"
 can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
-muzzle_offset = 22.0
+muzzle_offset = 27.96
 
 # ── 指挥中心角标警示灯 + 散热与战损 ──
 [[attachments]]
 name = "hq_beacon_nw"
-offset = [26.0, -26.0]
-size = [3.6, 3.6]
+offset = [33.04, -33.04]
+size = [4.58, 4.58]
 render_order = 3
 mode = "blink"
 blink_freq = 1.1
@@ -56,8 +56,8 @@ shape_color = [1.0, 0.32, 0.20, 0.92]
 
 [[attachments]]
 name = "hq_beacon_se"
-offset = [-26.0, 26.0]
-size = [3.6, 3.6]
+offset = [-33.04, 33.04]
+size = [4.58, 4.58]
 render_order = 3
 mode = "blink"
 blink_freq = 1.1
@@ -66,7 +66,7 @@ shape_color = [1.0, 0.32, 0.20, 0.92]
 
 [[emitters]]
 name = "generator_vent"
-offset = [-14.0, -10.0]
+offset = [-17.79, -12.71]
 trigger = "always"
 interval = 0.52
 dir_angle_deg = 160.0
@@ -76,7 +76,7 @@ min_zoom = 0.55
 
 [[emitters]]
 name = "hq_damage_smoke"
-offset = [6.0, -8.0]
+offset = [7.62, -10.17]
 trigger = "damaged_below"
 hp_threshold = 0.55
 interval = 0.22
@@ -87,7 +87,7 @@ min_zoom = 0.30
 
 [[emitters]]
 name = "hq_damage_sparks"
-offset = [-6.0, 8.0]
+offset = [-7.62, 10.17]
 trigger = "damaged_below"
 hp_threshold = 0.30
 interval = 0.28

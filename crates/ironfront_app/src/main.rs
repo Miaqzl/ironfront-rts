@@ -179,6 +179,14 @@ fn resolve_assets_dir() -> PathBuf {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Write any unexpected fatal panic + backtrace to `ironfront_crash.log` for instant diagnosis
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let msg = format!("=== IRONFRONT CRASH REPORT ===\n{info}\n\nBacktrace:\n{bt}\n");
+        let _ = std::fs::write("ironfront_crash.log", msg);
+        prev_hook(info);
+    }));
     let assets_dir = resolve_assets_dir();
     let mut app = IronfrontApp::new(assets_dir).expect("Failed to initialize Ironfront RTS");
 

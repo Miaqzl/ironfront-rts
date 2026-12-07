@@ -14,11 +14,11 @@ armor_class = "aircraft"
 
 speed = 84.0
 turn_rate = 2.6
-radius = 16.5
+radius = 18.0
 sight_range = 365.0
 
 sprite_key = "shield_frigate"
-visual_size = 48.0
+visual_size = 64.0
 vfx_kind = "hover_glow"
 
 [shield]
@@ -34,11 +34,11 @@ burst = 2
 beam_color = [0.45, 0.90, 1.0, 1.0]
 
 [[weapons]]
-name = "Pulse Defense Laser"
+name = "Bow Pulse Laser"
 ammo = "laser_beam"
 damage = 32.0
 armor_pen = 12.0
-range = 230.0
+range = 235.0
 cooldown = 0.65
 projectile_speed = 680.0
 projectile_kind = "laser"
@@ -46,4 +46,4 @@ can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
 turret_turn_rate = 4.0
-muzzle_offset = 16.0
+muzzle_points = [[24.62, 0.0]]

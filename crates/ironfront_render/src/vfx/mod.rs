@@ -1,5 +1,6 @@
 mod combat_fx;
 mod emitters;
+mod impacts;
 mod movement_fx;
 
 use glam::Vec2;
@@ -38,6 +39,10 @@ pub enum SpriteAnimKind {
     Shockwave,
     DustHit,
     SmokePuff(u8),
+    WakeFoam(u8),
+    WaterRipple,
+    ShieldHit,
+    JetFlame(u8),
 }
 
 impl SpriteAnimKind {
@@ -88,6 +93,27 @@ impl SpriteAnimKind {
                 0 => "fx_smoke_0",
                 1 => "fx_smoke_1",
                 _ => "fx_smoke_2",
+            },
+            Self::WakeFoam(v) => match v % 3 {
+                0 => "fx_wake_foam_0",
+                1 => "fx_wake_foam_1",
+                _ => "fx_wake_foam_2",
+            },
+            Self::WaterRipple => match (p * 3.0) as usize {
+                0 => "fx_water_ripple_0",
+                1 => "fx_water_ripple_1",
+                _ => "fx_water_ripple_2",
+            },
+            Self::ShieldHit => match (p * 4.0) as usize {
+                0 => "fx_shield_hit_0",
+                1 => "fx_shield_hit_1",
+                2 => "fx_shield_hit_2",
+                _ => "fx_shield_hit_3",
+            },
+            Self::JetFlame(v) => match v % 3 {
+                0 => "fx_jet_flame_0",
+                1 => "fx_jet_flame_1",
+                _ => "fx_jet_flame_2",
             },
         }
     }
@@ -148,8 +174,8 @@ pub struct VfxSystem {
 
 impl VfxSystem {
     pub fn new(max_decals: usize, max_particles: usize) -> Self {
-        let max_sprite_decals = 1500;
-        let max_sprite_fx = 3000;
+        let max_sprite_decals = 6500;
+        let max_sprite_fx = 4500;
         Self {
             decals: Vec::with_capacity(max_decals),
             particles: Vec::with_capacity(max_particles),

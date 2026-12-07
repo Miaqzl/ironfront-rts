@@ -1,0 +1,84 @@
+id = "heavy_tank"
+display_name = "重型双管坦克"
+branch = "land"
+domain = "land"
+cost = 820.0
+build_time = 9.0
+transport_size = 3
+
+max_hp = 1180.0
+armor = 24.0
+armor_class = "super_heavy"
+
+speed = 48.0
+acceleration = 4.2
+turn_rate = 2.2
+radius = 16.5
+sight_range = 280.0
+
+sprite_key = "heavy_twin_tank"
+visual_size = 58.0
+vfx_kind = "tank_treads"
+
+[[weapons]]
+name = "Twin 130mm Mammoth Cannon"
+ammo = "tank_120mm_ap"
+turret_id = "mammoth_turret"
+render_order = 2
+mount_offset = [0.0, 0.0]
+turret_sprite_key = "heavy_twin_turret"
+turret_scale = 0.90
+fire_mode = "alternating"
+barrel_delay = 0.14
+damage = 88.0
+armor_pen = 25.0
+range = 265.0
+cooldown = 1.95
+burst_count = 2
+burst_spread = 0.02
+projectile_speed = 520.0
+splash_radius = 18.0
+projectile_kind = "shell"
+projectile_size = [10.0, 2.7]
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = false
+turret_turn_rate = 2.8
+muzzle_points = [[25.7, -4.48], [25.7, 4.48]]
+muzzle_flash_scale = 1.35
+recoil_distance = 4.2
+recoil_recover_speed = 11.0
+hull_kick = 1.25
+
+[[emitters]]
+name = "twin_rear_exhaust_l"
+offset = [-19.77, -5.93]
+trigger = "moving"
+min_speed = 6.0
+interval = 0.24
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 1.1
+min_zoom = 0.45
+
+[[emitters]]
+name = "twin_rear_exhaust_r"
+offset = [-19.77, 5.93]
+trigger = "moving"
+min_speed = 6.0
+interval = 0.24
+dir_angle_deg = 180.0
+effect = "diesel_exhaust"
+scale = 1.1
+min_zoom = 0.45
+
+[[emitters]]
+name = "hull_damage_smoke"
+offset = [-7.91, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.20
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 1.15
+min_zoom = 0.30

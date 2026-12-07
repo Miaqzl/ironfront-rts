@@ -1,28 +1,41 @@
 id = "naval_engineer"
-display_name = "海军工程船"
+display_name = "强化海军工程船"
 branch = "builder"
 domain = "sea"
-cost = 320.0
-build_time = 5.0
-build_power = 55.0
+cost = 340.0
+build_time = 5.2
+build_power = 68.0
+build_range = 155.0
 can_produce = [
     "naval_shipyard",
     "resource_extractor",
+    "radar_tower",
+    "repair_bay",
     "turret_autocannon",
     "turret_sam",
     "turret_point_defense",
+    "turret_railgun",
+    "turret_artillery",
     "shield_generator",
 ]
 
-max_hp = 240.0
-armor = 6.0
+max_hp = 340.0
+armor = 9.0
 armor_class = "medium"
 
-speed = 68.0
+speed = 70.0
 turn_rate = 3.2
-radius = 12.0
-sight_range = 260.0
+radius = 15.5
+sight_range = 285.0
 
 sprite_key = "naval_engineer"
-visual_size = 34.0
+visual_size = 58.0
 vfx_kind = "naval_light_wake"
+
+[[attachments]]
+name = "naval_crane"
+sprite_key = "reinforced_naval_crane"
+offset = [0.0, 0.0]
+size = [40.6, 40.6]
+render_order = 2
+mode = "static"

@@ -15,7 +15,7 @@ radius = 15.0
 sight_range = 305.0
 sprite_key = "turret_pd_base"
 turret_sprite_key = "turret_pd_emitter"
-visual_size = 34.0
+visual_size = 38.0
 
 [point_defense]
 range = 260.0

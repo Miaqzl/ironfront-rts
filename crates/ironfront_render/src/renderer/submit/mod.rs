@@ -55,7 +55,7 @@ impl WorldRenderer {
         self.overlay_scratch.clear();
 
         self.submit_ground_and_selection(camera, world, registry, atlas, vfx, overlay, min_b, max_b);
-        self.submit_units(camera, world, registry, atlas, overlay, min_b, max_b);
+        self.submit_units(camera, world, registry, atlas, overlay, min_b, max_b, dt);
         self.submit_projectiles_vfx_and_overlays(camera, world, registry, atlas, vfx, overlay, min_b, max_b);
         // Upload buffers & record draw calls
         if !self.decal_scratch.is_empty() {

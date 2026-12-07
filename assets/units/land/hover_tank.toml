@@ -1,0 +1,57 @@
+id = "hover_tank"
+display_name = "气垫突击坦克"
+branch = "land"
+domain = "amphibious"
+cost = 540.0
+build_time = 6.0
+transport_size = 2
+
+max_hp = 460.0
+armor = 13.0
+armor_class = "medium"
+
+speed = 92.0
+turn_rate = 3.8
+radius = 13.5
+sight_range = 285.0
+
+sprite_key = "hover_assault_tank"
+visual_size = 46.0
+vfx_kind = "hover_glow"
+
+[[weapons]]
+name = "105mm Hover Assault Cannon"
+ammo = "tank_120mm_ap"
+turret_id = "main_turret"
+render_order = 2
+mount_offset = [0.0, 0.0]
+turret_sprite_key = "hover_assault_turret"
+turret_scale = 0.80
+damage = 54.0
+armor_pen = 18.0
+range = 245.0
+cooldown = 1.25
+projectile_speed = 540.0
+splash_radius = 14.0
+projectile_kind = "shell"
+projectile_size = [8.5, 2.3]
+can_hit_land = true
+can_hit_sea = true
+can_hit_air = false
+turret_turn_rate = 4.6
+muzzle_points = [[19.81, 0.0]]
+muzzle_flash_scale = 1.05
+recoil_distance = 2.8
+recoil_recover_speed = 14.0
+hull_kick = 0.65
+
+[[emitters]]
+name = "hull_damage_smoke"
+offset = [-7.67, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.22
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 0.90
+min_zoom = 0.35

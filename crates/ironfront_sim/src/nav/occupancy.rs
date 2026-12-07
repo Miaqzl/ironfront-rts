@@ -69,8 +69,9 @@ impl NavOccupancy {
             }
             let pos = units.pos[idx];
             let [fw, fh] = def.effective_footprint_tiles(TILE_SIZE);
-            let half_w = (fw as f32 * TILE_SIZE * 0.5 - 5.0).max(8.0);
-            let half_h = (fh as f32 * TILE_SIZE * 0.5 - 5.0).max(8.0);
+            // Inset footprint generously (8.5px) so buildings never bleed into adjacent navigable corridors!
+            let half_w = (fw as f32 * TILE_SIZE * 0.5 - 8.5).max(5.0);
+            let half_h = (fh as f32 * TILE_SIZE * 0.5 - 8.5).max(5.0);
             let min_tx = ((pos.x - half_w) / TILE_SIZE).floor().max(0.0) as usize;
             let max_tx = (((pos.x + half_w) / TILE_SIZE).floor() as usize).min(w - 1);
             let min_ty = ((pos.y - half_h) / TILE_SIZE).floor().max(0.0) as usize;
@@ -156,9 +157,9 @@ impl NavOccupancy {
         if !check_pt(world) {
             return false;
         }
-        // Check perimeter margin for medium/large hulls (battleships, heavy tanks, mechs)
-        if radius >= 15.0 {
-            let m = (radius * 0.45).min(11.0);
+        // Check compact perimeter margin for very large hulls (battleships, cruisers) without snagging narrow alleys
+        if radius >= 17.0 {
+            let m = (radius * 0.28).min(6.5);
             if !map.is_passable_world(world + Vec2::new(m, 0.0), domain)
                 || !map.is_passable_world(world + Vec2::new(-m, 0.0), domain)
                 || !map.is_passable_world(world + Vec2::new(0.0, m), domain)
@@ -257,10 +258,14 @@ impl NavOccupancy {
             Vec2::ZERO
         };
 
+        let mut prev_tile = map.world_to_tile(start);
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
             let p = start + delta * t;
-            if !self.is_world_passable(map, domain, p) {
+            let cur_tile = map.world_to_tile(p);
+            if !self.is_world_passable(map, domain, p)
+                || !map.can_step_between(domain, prev_tile, cur_tile)
+            {
                 return false;
             }
             if check_sides && i < steps {
@@ -270,6 +275,7 @@ impl NavOccupancy {
                     return false;
                 }
             }
+            prev_tile = cur_tile;
         }
         true
     }

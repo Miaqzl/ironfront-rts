@@ -10,10 +10,14 @@ can_produce = [
     "land_factory",
     "naval_shipyard",
     "airfield",
+    "radar_tower",
+    "repair_bay",
+    "wall_segment",
     "turret_autocannon",
     "turret_sam",
     "turret_point_defense",
     "turret_railgun",
+    "turret_artillery",
     "shield_generator",
 ]
 
@@ -23,12 +27,12 @@ armor_class = "light"
 
 speed = 78.0
 turn_rate = 5.0
-radius = 10.0
+radius = 11.0
 sight_range = 240.0
 
 sprite_key = "combat_engineer"
 turret_sprite_key = "engineer_crane"
-visual_size = 28.0
+visual_size = 34.0
 vfx_kind = "wheeled_tracks"
 
 [[weapons]]
@@ -43,4 +47,4 @@ projectile_kind = "bullet"
 can_hit_land = true
 can_hit_sea = true
 can_hit_air = false
-muzzle_offset = 10.0
+muzzle_offset = 12.14

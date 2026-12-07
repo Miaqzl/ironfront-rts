@@ -1,0 +1,15 @@
+id = "artillery_203mm"
+display_name = "203mm 远程曲射重型榴弹"
+category = "artillery"
+projectile_kind = "shell"
+sprite_key = "proj_heavy_shell"
+visual_size = [13.5, 3.6]
+speed = 340.0
+ballistic_arc = 54.0
+inaccuracy_radius = 18.0
+damage = 195.0
+armor_pen = 26.0
+splash_radius = 48.0
+interceptable = true
+trail_style = "artillery_smoke"
+impact_style = "heavy_ordnance"

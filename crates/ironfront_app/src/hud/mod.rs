@@ -25,6 +25,10 @@ pub enum HudAction {
     HoldPosition,
     ArmAttackMove,
     StopUnits,
+    /// Unload carried passengers from selected transports immediately in-place.
+    UnloadTransportHere,
+    /// Arm targeted airdrop / beach-landing unload cursor for selected transports.
+    ArmUnloadTarget,
     /// Load-balanced multi-factory production queue (distributes across ALL selected capable factories!).
     QueueUnitMulti {
         def_id: UnitDefId,

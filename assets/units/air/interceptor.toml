@@ -13,22 +13,24 @@ armor_class = "aircraft"
 
 speed = 174.0
 turn_rate = 4.8
-radius = 11.0
+radius = 12.5
 sight_range = 350.0
 
 sprite_key = "interceptor"
-visual_size = 36.0
+visual_size = 44.0
 vfx_kind = "jet_contrail"
 
 [[weapons]]
-name = "Air-to-Air Sidewinder"
+name = "Wing Pylon Sidewinders"
 ammo = "sam_missile"
+fire_mode = "alternating"
+barrel_delay = 0.12
 damage = 38.0
 armor_pen = 12.0
 range = 245.0
 cooldown = 1.05
 burst_count = 2
-burst_spread = 0.08
+burst_spread = 0.06
 projectile_speed = 460.0
 projectile_kind = "missile"
 interceptable = true
@@ -38,13 +40,14 @@ can_hit_air = true
 turret_fixed = true
 firing_arc_deg = 28.0
 turret_turn_rate = 0.0
-muzzle_offset = 14.0
+muzzle_points = [[2.59, -11.0], [2.59, 11.0]]
+muzzle_flash_scale = 0.85
 
 [[attachments]]
 name = "port_nav_light"
 shape_color = [1.0, 0.22, 0.18, 0.95]
-offset = [-3.0, -13.0]
-size = [3.2, 3.2]
+offset = [-3.88, -16.82]
+size = [4.14, 4.14]
 mode = "blink"
 blink_freq = 1.5
 blink_phase = 0.0
@@ -52,15 +55,15 @@ blink_phase = 0.0
 [[attachments]]
 name = "starboard_nav_light"
 shape_color = [0.22, 1.0, 0.36, 0.95]
-offset = [-3.0, 13.0]
-size = [3.2, 3.2]
+offset = [-3.88, 16.82]
+size = [4.14, 4.14]
 mode = "blink"
 blink_freq = 1.5
 blink_phase = 0.5
 
 [[emitters]]
 name = "engine_damage_smoke"
-offset = [-10.0, 0.0]
+offset = [-12.94, 0.0]
 trigger = "damaged_below"
 hp_threshold = 0.55
 interval = 0.14

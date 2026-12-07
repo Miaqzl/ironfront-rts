@@ -1,6 +1,6 @@
 use glam::Vec2;
 use ironfront_assets::SpriteAtlas;
-use ironfront_core::{angle_to_vec2, MovementDomain};
+use ironfront_core::{angle_to_vec2, visual_tier_lift, visual_vertical_lift, MovementDomain};
 use ironfront_data::{AttachmentMode, DataRegistry};
 use ironfront_sim::SimWorld;
 
@@ -20,11 +20,49 @@ impl WorldRenderer {
         overlay: &RenderOverlayState<'_>,
         min_b: Vec2,
         max_b: Vec2,
+        dt: f32,
     ) {
         let in_view = |p: Vec2| in_bounds(p, min_b, max_b);
-        // B. Units & Buildings (layered: Ground/Sea first, then Air on top with altitude shadows)
-        for pass_air in [false, true] {
-            for idx in 0..world.units.len() {
+        let ulen = world.units.len();
+        if self.unit_spin_phase.len() < ulen {
+            self.unit_spin_phase.resize(ulen, 0.0);
+        }
+        // Advance per-unit mechanical spin phase ONCE per frame according to true engine/flight throttle:
+        // - Grounded aircraft (`altitude < 0.5`): 0.0 -> propellers & rotors are 100% motionless on the ground!
+        // - TakingOff / Airborne / Landing aircraft: smooth spool-up/down proportional to altitude!
+        // - Idle hovercraft (`speed < 3`): 0.0 -> fans spin only while operating/moving!
+        // - Completed buildings (radar dish, repair arm): 1.0 -> spins smoothly once built!
+        for idx in 0..ulen {
+            if !world.units.alive[idx] {
+                self.unit_spin_phase[idx] = 0.0;
+                continue;
+            }
+            let def = registry.get(world.units.def_id[idx]);
+            let comp = world.units.build_completion[idx];
+            let throttle = if def.domain == MovementDomain::Air {
+                let alt = world.units.altitude[idx];
+                if alt < 0.5 {
+                    0.0
+                } else {
+                    (alt / def.effective_cruise_altitude().max(1.0)).clamp(0.20, 1.0)
+                }
+            } else if def.is_building {
+                if comp >= 0.99 { 1.0 } else { 0.0 }
+            } else if world.units.vel[idx].length_squared() > 9.0 {
+                1.0
+            } else {
+                0.0
+            };
+            self.unit_spin_phase[idx] += dt * throttle;
+        }
+
+        // B. 4-Stratum Vertical Depth Render Passes:
+        // 0 = Submerged (Submarines underwater beneath surface ships)
+        // 1 = Surface (Land, Highland, Surface Ships, Buildings & Grounded Aircraft)
+        // 2 = Low Air (VTOL Helicopters, Air Constructors, Climbing Aircraft)
+        // 3 = High Air (Jets, Recon Drones, Heavy Bombers, Heavy Dropships, Flying Fortresses)
+        for stratum in 0u8..4u8 {
+            for idx in 0..ulen {
                 if !world.units.alive[idx] {
                     continue;
                 }
@@ -32,17 +70,25 @@ impl WorldRenderer {
                 if !in_view(pos) {
                     continue;
                 }
-                // Hide enemy units outside Fog of War visibility (respects allied teams!)
+                // Hide enemy units outside Fog of War or undetected submarines (respects alliances & radar/sonar!)
                 if let Some(view_fac) = overlay.fog_perspective {
-                    if !world.is_ally(world.units.faction[idx], view_fac)
-                        && !world.fog.is_visible(view_fac, pos)
-                    {
+                    if !world.is_unit_visible_to(idx, view_fac, registry) {
                         continue;
                     }
                 }
                 let def = registry.get(world.units.def_id[idx]);
                 let is_air = def.domain == MovementDomain::Air;
-                if is_air != pass_air {
+                let alt = world.units.altitude[idx];
+                let unit_stratum = if def.is_submersible {
+                    0u8
+                } else if is_air && alt >= 28.0 {
+                    3u8
+                } else if is_air && alt >= 1.0 {
+                    2u8
+                } else {
+                    1u8
+                };
+                if unit_stratum != stratum {
                     continue;
                 }
                 if self.sprite_scratch.len() + 3 >= MAX_SPRITES {
@@ -51,7 +97,13 @@ impl WorldRenderer {
 
                 let mut team_col = world.units.faction[idx].primary_color();
                 if def.is_submersible {
-                    team_col[3] = 0.62;
+                    // Submerged underwater refraction tint (blends cleanly under ocean surface!)
+                    team_col = [
+                        team_col[0] * 0.55 + 0.14,
+                        team_col[1] * 0.72 + 0.22,
+                        team_col[2] * 0.80 + 0.25,
+                        0.60,
+                    ];
                 }
                 let comp = world.units.build_completion[idx];
                 if comp < 0.99 {
@@ -71,34 +123,38 @@ impl WorldRenderer {
                 };
                 let base_uv = atlas.uv(sprite_key);
 
-                // Dynamic altitude lift, hull recoil kickback & shadow separation!
-                let alt = world.units.altitude[idx];
-                let alt_scale = 1.0 + (alt / 180.0).min(0.22);
+                // Dynamic altitude lift, highland tier visual lift, hull recoil kickback & 3D depth parallax!
+                let ground_tier = world.map.tier_at_world(pos);
+                let tier_lift = visual_tier_lift(ground_tier);
+                let alt_scale = 1.0 + (alt / 165.0).min(0.24);
                 let size = [def.visual_size * alt_scale, def.visual_size * alt_scale];
                 let heading = world.units.heading[idx];
                 let hull_fwd = angle_to_vec2(heading);
                 let hull_right = Vec2::new(-hull_fwd.y, hull_fwd.x);
                 let hull_kick = world.units.hull_recoil.get(idx).copied().unwrap_or(0.0);
                 let kick_dir = angle_to_vec2(world.units.turret_angle[idx]);
-                let draw_pos = pos + Vec2::new(0.0, -alt * 0.35) - kick_dir * hull_kick;
+                let draw_pos = pos
+                    + Vec2::new(0.0, -visual_vertical_lift(alt, ground_tier))
+                    - kick_dir * hull_kick;
 
                 // 0) Crisp razor-thin faction tactical identification ring underneath the sprite
-                //    (keeps 100% of realistic military pixel art unobscured while making friend vs foe unmistakable!)
                 if self.decal_scratch.len() < MAX_SHAPES {
-                    let ring_r = (def.radius * 2.15).max(def.visual_size * 0.58);
+                    let ring_r = (def.radius * 2.15).max(def.visual_size * 0.54);
                     let mut fc = world.units.faction[idx].primary_color();
                     fc[3] = if def.is_building {
-                        0.46
+                        0.44
+                    } else if def.is_submersible {
+                        0.42
                     } else if is_air {
-                        0.50
+                        0.48
                     } else {
-                        0.68
+                        0.66
                     };
                     if comp < 0.99 {
                         fc[3] *= 0.5;
                     }
                     self.decal_scratch.push(ShapeInstance {
-                        pos: pos.to_array(),
+                        pos: (pos + Vec2::new(0.0, -tier_lift)).to_array(),
                         size: [ring_r, ring_r],
                         angle: 0.0,
                         kind: 5,
@@ -106,20 +162,27 @@ impl WorldRenderer {
                     });
                 }
 
-                // 1) Crisp altitude-aware drop shadow
-                let shadow_off = if is_air {
-                    Vec2::new(3.0 + alt * 0.45, 4.0 + alt * 0.60)
-                } else {
-                    Vec2::new(3.0, 4.0)
-                };
-                self.sprite_scratch.push(SpriteInstance {
-                    pos: (pos + shadow_off).to_array(),
-                    size: [def.visual_size, def.visual_size],
-                    angle: heading,
-                    uv_min: base_uv.uv_min,
-                    uv_max: base_uv.uv_max,
-                    team_color: [0.0, 0.0, 0.0, if is_air { -0.26 } else { -0.36 }],
-                });
+                // 1) Crisp altitude-aware drop shadow (submerged submarines cast no above-water shadow!)
+                if !def.is_submersible {
+                    let shadow_off = if is_air {
+                        Vec2::new(3.5 + alt * 0.54, 4.5 + alt * 0.72 - tier_lift)
+                    } else {
+                        Vec2::new(3.0, 4.0 - tier_lift)
+                    };
+                    let shadow_alpha = if is_air && alt > 1.0 {
+                        (-0.28 + (alt / 180.0).min(0.08)).min(-0.18)
+                    } else {
+                        -0.36
+                    };
+                    self.sprite_scratch.push(SpriteInstance {
+                        pos: (pos + shadow_off).to_array(),
+                        size: [def.visual_size, def.visual_size],
+                        angle: heading,
+                        uv_min: base_uv.uv_min,
+                        uv_max: base_uv.uv_max,
+                        team_color: [0.0, 0.0, 0.0, shadow_alpha],
+                    });
+                }
 
                 // 2) Unit chassis
                 self.sprite_scratch.push(SpriteInstance {
@@ -177,8 +240,7 @@ impl WorldRenderer {
                 } else if let Some(tkey) = &def.turret_sprite_key {
                     let tuv = atlas.uv(tkey);
                     let tangle = if tkey == "rotor_blades" {
-                        let spin_rate = if alt > 0.5 { 24.0 } else { 4.0 };
-                        self.elapsed * spin_rate + idx as f32
+                        heading + self.unit_spin_phase[idx] * 24.0 + (idx as f32 * 0.7)
                     } else {
                         world.units.turret_angle[idx]
                     };
@@ -194,11 +256,19 @@ impl WorldRenderer {
                     });
                 }
 
-                // 3b) Data-driven Mechanical & Lighting Attachments (Spinning radars, Blinking wingtip nav lights, Damage overlays!)
-                if !def.attachments.is_empty() && comp >= 0.99 && camera.zoom >= 0.35 {
+                // 3b) Data-driven Mechanical & Lighting Attachments (Spinning radars/rotors/fans, Cranes, Blinking wingtip nav lights!)
+                if !def.attachments.is_empty() {
                     let eff_max_hp = world.units.effective_max_hp(idx, def, registry).max(1.0);
                     let hp_ratio = world.units.hp[idx] / eff_max_hp;
                     for att in &def.attachments {
+                        // Structural sprite attachments (radar dishes, rotors, propellers, cranes) ALWAYS render;
+                        // subtle procedural nav lights & damage overlays wait for completion & close zoom.
+                        let is_structural = att.sprite_key.is_some()
+                            && att.mode != AttachmentMode::DamageOverlay
+                            && att.mode != AttachmentMode::Blink;
+                        if !is_structural && (comp < 0.99 || camera.zoom < 0.35) {
+                            continue;
+                        }
                         if att.mode == AttachmentMode::DamageOverlay && hp_ratio >= att.hp_threshold {
                             continue;
                         }
@@ -243,7 +313,7 @@ impl WorldRenderer {
                             )
                         };
                         let final_ang = if att.mode == AttachmentMode::Spin {
-                            base_a + self.elapsed * att.spin_speed + (idx as f32 * 0.7)
+                            base_a + self.unit_spin_phase[idx] * att.spin_speed + (idx as f32 * 0.7)
                         } else {
                             base_a
                         };
@@ -278,8 +348,8 @@ impl WorldRenderer {
                     }
                 }
 
-                // Weapon charge-up glow orb (e.g. Railgun / Siege Cannon warming up!)
-                if world.units.weapon_charge[idx] > 0.01 && self.overlay_scratch.len() < MAX_SHAPES {
+                // Weapon charge-up pixel-art plasma flare (NO plain circle orbs!)
+                if world.units.weapon_charge[idx] > 0.01 && self.sprite_scratch.len() < MAX_SPRITES {
                     if let Some(w0) = def.weapons.first() {
                         if w0.charge_time > 0.0 {
                             let frac = (world.units.weapon_charge[idx] / w0.charge_time).clamp(0.0, 1.0);
@@ -290,13 +360,15 @@ impl WorldRenderer {
                             };
                             let fwd = angle_to_vec2(ang);
                             let mpos = draw_pos + fwd * (def.radius * 0.95);
-                            let orb_sz = (4.0 + frac * 11.0) * w0.muzzle_flash_scale;
-                            self.overlay_scratch.push(ShapeInstance {
+                            let flare_sz = (8.0 + frac * 14.0) * w0.muzzle_flash_scale;
+                            let fuv = atlas.uv("fx_hit_energy_0");
+                            self.sprite_scratch.push(SpriteInstance {
                                 pos: mpos.to_array(),
-                                size: [orb_sz, orb_sz],
-                                angle: 0.0,
-                                kind: 0,
-                                color: [0.40, 0.94, 1.0, 0.45 + frac * 0.55],
+                                size: [flare_sz, flare_sz],
+                                angle: self.elapsed * 7.5 + idx as f32,
+                                uv_min: fuv.uv_min,
+                                uv_max: fuv.uv_max,
+                                team_color: [0.48, 0.96, 1.0, 2.0 + (0.45 + frac * 0.50)],
                             });
                         }
                     }
@@ -328,7 +400,7 @@ impl WorldRenderer {
                     }
                 }
 
-                // Construction progress bar (gold) or HP/Shield bars + Veterancy gold stars!
+                // HP/Shield bars + Factory production bar + Veterancy gold stars (NO chunky yellow construction bar!)
                 let eff_max_hp = world.units.effective_max_hp(idx, def, registry);
                 let hp_frac = (world.units.hp[idx] / eff_max_hp).clamp(0.0, 1.0);
                 let max_sh = def.shield.as_ref().map_or(0.0, |s| s.max_shield);
@@ -337,24 +409,7 @@ impl WorldRenderer {
                 } else {
                     0.0
                 };
-                if comp < 0.99 && self.overlay_scratch.len() + 2 < MAX_SHAPES {
-                    let bw = def.visual_size.max(36.0) * 0.92;
-                    let by = draw_pos.y - def.visual_size * 0.58;
-                    self.overlay_scratch.push(ShapeInstance {
-                        pos: [draw_pos.x, by],
-                        size: [bw + 3.0, 6.5],
-                        angle: 0.0,
-                        kind: 2,
-                        color: [0.05, 0.06, 0.08, 0.92],
-                    });
-                    self.overlay_scratch.push(ShapeInstance {
-                        pos: [draw_pos.x - bw * (1.0 - comp) * 0.5, by],
-                        size: [bw * comp, 4.0],
-                        angle: 0.0,
-                        kind: 2,
-                        color: [1.0, 0.84, 0.22, 0.98],
-                    });
-                } else {
+                if comp >= 0.99 {
                     // Factory production progress bar (bright cyan bar above active factories!)
                     if def.is_building
                         && !world.units.build_queue[idx].is_empty()
@@ -434,6 +489,41 @@ impl WorldRenderer {
                             kind: 2,
                             color: [1.0, 0.84, 0.20, 0.96],
                         });
+                    }
+                }
+                // Refined ultra-thin transport cargo capacity bar (ONLY shown when loaded or selected!)
+                if def.transport_capacity > 0 && camera.zoom > 0.35 {
+                    let used = world.units.used_cargo_slots(idx, registry);
+                    let is_selected = overlay.selected_units.contains(&world.units.unit_id(idx));
+                    let cap = def.transport_capacity.min(10);
+                    if (used > 0 || is_selected)
+                        && self.overlay_scratch.len() + (cap as usize) + 1 < MAX_SHAPES
+                    {
+                        let py = draw_pos.y + def.visual_size * 0.44;
+                        let step = 3.2;
+                        let total_w = (cap as f32) * step + 2.0;
+                        self.overlay_scratch.push(ShapeInstance {
+                            pos: [draw_pos.x, py],
+                            size: [total_w, 3.0],
+                            angle: 0.0,
+                            kind: 2,
+                            color: [0.04, 0.06, 0.08, 0.72],
+                        });
+                        for slot_i in 0..cap {
+                            let ox = (slot_i as f32 - (cap as f32 - 1.0) * 0.5) * step;
+                            let col = if slot_i < used {
+                                [0.24, 0.96, 0.48, 0.96]
+                            } else {
+                                [0.28, 0.32, 0.38, 0.65]
+                            };
+                            self.overlay_scratch.push(ShapeInstance {
+                                pos: [draw_pos.x + ox, py],
+                                size: [2.2, 1.8],
+                                angle: 0.0,
+                                kind: 2,
+                                color: col,
+                            });
+                        }
                     }
                 }
             }

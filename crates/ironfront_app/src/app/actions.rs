@@ -301,6 +301,26 @@ impl IronfrontApp {
                         self.audio.play_ui(SfxKind::UiClick);
                     }
                 }
+                HudAction::UnloadTransportHere => {
+                    if !self.selected.is_empty() {
+                        self.pending_cmds.push(SimCommand::UnloadTransport {
+                            faction: self.local_faction(),
+                            transports: self.selected.clone(),
+                            target: None,
+                        });
+                        self.audio.play_ui(SfxKind::OrderAck);
+                    }
+                }
+                HudAction::ArmUnloadTarget => {
+                    if !self.selected.is_empty() {
+                        self.unload_armed = true;
+                        self.attack_move_armed = false;
+                        self.patrol_armed = false;
+                        self.patrol_placed_any = false;
+                        self.placing_building = None;
+                        self.audio.play_ui(SfxKind::UiClick);
+                    }
+                }
                 HudAction::QueueUnitMulti { def_id, count } => {
                     // Broadcast production to ALL selected capable factories simultaneously!
                     // Selecting 5 factories & clicking once queues `count` units on EVERY factory!

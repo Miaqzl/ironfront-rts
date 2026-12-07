@@ -68,11 +68,15 @@ impl WorldRenderer {
                 // Razor-thin screen-space Weapon Attack Range Ring + Point-Defense Range Ring (kind == 5)
                 if show_ranges && self.overlay_scratch.len() + 2 < MAX_SHAPES {
                     if let Some(w) = def.weapons.first() {
-                        let on_high = world.map.terrain_at_world(pos).elevation_tier()
-                            == ironfront_core::ElevationTier::Upper;
+                        let elev = world.map.elevation_tier_at_world(pos);
                         let r = w.range
-                            * if on_high && def.domain != MovementDomain::Air {
-                                1.12
+                            * if elev.is_highland() && def.domain != MovementDomain::Air {
+                                let mult = if elev == ironfront_core::ElevationTier::Peak {
+                                    1.35
+                                } else {
+                                    1.0
+                                };
+                                1.0 + registry.rules.combat.highland_range_bonus * mult
                             } else {
                                 1.0
                             };
@@ -234,7 +238,7 @@ impl WorldRenderer {
             });
         }
 
-        // A2. Pixel-Art Ground Decals (blast craters, scorch marks — drawn beneath units!)
+        // A2. Pixel-Art Ground & Water Decals (tank treads, tire tracks, footprints, naval bow-waves & foam — drawn beneath units!)
         for fx in &vfx.sprite_decals {
             if self.sprite_scratch.len() >= MAX_SPRITES {
                 break;
@@ -247,13 +251,42 @@ impl WorldRenderer {
             if fx.fade_out {
                 a *= (fx.life / fx.max_life.max(0.001)).clamp(0.0, 1.0);
             }
+            let ground_tier = world.map.tier_at_world(fx.pos);
+            let tier_lift = if ground_tier >= 2 {
+                (ground_tier - 1) as f32 * 4.5
+            } else {
+                0.0
+            };
             self.sprite_scratch.push(SpriteInstance {
-                pos: fx.pos.to_array(),
+                pos: (fx.pos + Vec2::new(0.0, -tier_lift)).to_array(),
                 size: fx.size.to_array(),
                 angle: fx.angle,
                 uv_min: uv.uv_min,
                 uv_max: uv.uv_max,
                 team_color: [fx.tint[0], fx.tint[1], fx.tint[2], 2.0 + a.clamp(0.0, 1.0)],
+            });
+        }
+
+        // A3. Submerged Underwater Torpedoes (drawn UNDERNEATH surface ships with translucent underwater teal tint!)
+        let torp_uv = atlas.uv("proj_torpedo");
+        for p in &world.projectiles {
+            if !p.alive
+                || p.category != ironfront_data::AmmoCategory::Torpedo
+                || !in_view(p.pos)
+                || !fog_visible(p.pos)
+                || self.sprite_scratch.len() >= MAX_SPRITES
+            {
+                continue;
+            }
+            let sz = 14.5;
+            self.sprite_scratch.push(SpriteInstance {
+                pos: p.pos.to_array(),
+                size: [sz, sz],
+                angle: p.vel.to_angle(),
+                uv_min: torp_uv.uv_min,
+                uv_max: torp_uv.uv_max,
+                // Submerged translucent aqua-teal tint matching underwater submarines!
+                team_color: [0.62, 0.88, 0.96, 2.0 + 0.56],
             });
         }
 

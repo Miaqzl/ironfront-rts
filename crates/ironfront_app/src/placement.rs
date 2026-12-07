@@ -87,17 +87,12 @@ pub fn is_building_placement_valid(
     {
         return false;
     }
-    let [fw, fh] = def.effective_footprint_tiles(grid_size);
-    let g = grid_size.max(8.0);
-    let start_x = center.x - (fw as f32 * g) * 0.5 + g * 0.5;
-    let start_y = center.y - (fh as f32 * g) * 0.5 + g * 0.5;
-    for ty in 0..fh.min(8) {
-        for tx in 0..fw.min(8) {
-            let cell = Vec2::new(start_x + tx as f32 * g, start_y + ty as f32 * g);
-            if !world.map.is_passable_world(cell, def.domain) {
-                return false;
-            }
-        }
+    let fp = def.effective_footprint_tiles(grid_size);
+    if !world
+        .map
+        .is_footprint_valid_and_level(center, def.domain, fp)
+    {
+        return false;
     }
     let mut blocked = false;
     world.unit_grid.query_radius(center, def.radius + 64.0, |u_u32| {

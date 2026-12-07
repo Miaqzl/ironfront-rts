@@ -1,6 +1,6 @@
 use glam::Vec2;
 use ironfront_assets::SpriteAtlas;
-use ironfront_core::angle_to_vec2;
+use ironfront_core::{angle_to_vec2, visual_vertical_lift};
 use ironfront_data::{AmmoCategory, DataRegistry, ProjectileKind};
 use ironfront_sim::SimWorld;
 
@@ -25,9 +25,10 @@ impl WorldRenderer {
     ) {
         let in_view = |p: Vec2| in_bounds(p, min_b, max_b);
         let fog_visible = |p: Vec2| is_fog_visible(world, overlay, p);
-        // C. Pixel-Art Projectiles (strictly culled inside Fog of War!)
+        // C. Pixel-Art Projectiles (strictly culled inside Fog of War! Torpedoes are rendered underwater in ground.rs!)
         for p in &world.projectiles {
             if !p.alive
+                || p.category == AmmoCategory::Torpedo
                 || !in_view(p.pos)
                 || !fog_visible(p.pos)
                 || self.sprite_scratch.len() >= MAX_SPRITES
@@ -40,31 +41,33 @@ impl WorldRenderer {
                 .weapons
                 .get(p.weapon_idx as usize)
                 .and_then(|w| w.projectile_sprite_key.as_deref());
+            // Calibrated cleanly to gun barrel bore widths (rifle tracers crisp & slim, tank shells proportional, 406mm heavy!)
             let (default_key, base_sz) = match p.category {
-                AmmoCategory::Light => ("proj_light_bullet", 11.5f32),
-                AmmoCategory::Medium => ("proj_medium_shell", 17.5),
-                AmmoCategory::HeavyShell => ("proj_heavy_shell", 25.0),
-                AmmoCategory::HeavyRailgun => ("proj_railgun", 32.0),
+                AmmoCategory::Light => ("proj_light_bullet", 7.8f32),
+                AmmoCategory::Medium => ("proj_medium_shell", 12.0),
+                AmmoCategory::HeavyShell => ("proj_heavy_shell", 16.5),
+                AmmoCategory::HeavyRailgun => ("proj_railgun", 19.5),
                 AmmoCategory::Artillery => match p.kind {
-                    ProjectileKind::Missile => ("proj_missile", 19.5),
-                    _ => ("proj_bomb", 18.5),
+                    ProjectileKind::Missile => ("proj_missile", 14.5),
+                    ProjectileKind::Bomb => ("proj_bomb", 13.5),
+                    _ => ("proj_heavy_shell", 15.0),
                 },
-                AmmoCategory::Missile => ("proj_missile", 20.0),
-                AmmoCategory::Torpedo => ("proj_torpedo", 19.0),
-                AmmoCategory::Beam => ("proj_laser", 24.0),
+                AmmoCategory::Missile => ("proj_missile", 14.0),
+                AmmoCategory::Torpedo => ("proj_torpedo", 14.5),
+                AmmoCategory::Beam => ("proj_laser", 18.0),
             };
             let skey = custom_sprite.unwrap_or(default_key);
-            let caliber_scale = (p.visual_size[0] / 10.0).clamp(0.75, 1.65);
-            let arc_scale = 1.0 + (p.height / 160.0).min(0.45);
+            let caliber_scale = (p.visual_size[0] / 12.0).clamp(0.80, 1.28);
+            let arc_scale = 1.0 + (p.height / 180.0).min(0.40);
             let sz = base_sz * caliber_scale * arc_scale;
-            if p.height > 1.0 && self.overlay_scratch.len() + 1 < MAX_SHAPES {
-                // Crisp ground shadow for parabolic artillery shells & aerial bombs
-                self.overlay_scratch.push(ShapeInstance {
+            if p.height > 1.0 && p.ballistic_arc > 0.0 && self.decal_scratch.len() + 1 < MAX_SHAPES {
+                // Crisp ground shadow on the terrain decal layer beneath units for parabolic shells & bombs
+                self.decal_scratch.push(ShapeInstance {
                     pos: p.pos.to_array(),
-                    size: [sz * 0.45, sz * 0.25],
+                    size: [sz * 0.42, sz * 0.22],
                     angle,
                     kind: 0,
-                    color: [0.0, 0.0, 0.0, 0.35],
+                    color: [0.0, 0.0, 0.0, 0.30],
                 });
             }
             let draw_p = p.pos - Vec2::new(0.0, p.height);
@@ -300,7 +303,8 @@ impl WorldRenderer {
                 let def = registry.get(world.units.def_id[idx]);
                 let pos = world.units.pos[idx];
                 let alt = world.units.altitude[idx];
-                let draw_pos = pos + Vec2::new(0.0, -alt * 0.35);
+                let ground_tier = world.map.tier_at_world(pos);
+                let draw_pos = pos + Vec2::new(0.0, -visual_vertical_lift(alt, ground_tier));
                 let heading = world.units.heading[idx];
                 let fwd = angle_to_vec2(heading);
                 let right = Vec2::new(-fwd.y, fwd.x);

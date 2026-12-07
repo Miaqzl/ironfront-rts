@@ -3,6 +3,7 @@ display_name = "攻击潜艇"
 branch = "sea"
 domain = "sea"
 is_submersible = true
+reveals_submerged = true
 cost = 500.0
 build_time = 6.0
 
@@ -11,23 +12,26 @@ armor = 8.0
 armor_class = "medium"
 
 speed = 66.0
+mass = 60.0
 turn_rate = 2.5
-radius = 12.5
+radius = 14.0
 sight_range = 285.0
 
 sprite_key = "attack_submarine"
-visual_size = 38.0
+visual_size = 54.0
 vfx_kind = "submarine_bubbles"
 
 [[weapons]]
-name = "Heavy Torpedo"
+name = "Twin Bow Torpedo Tubes"
 ammo = "heavy_torpedo"
+fire_mode = "alternating"
+barrel_delay = 0.16
 damage = 115.0
 armor_pen = 26.0
-range = 265.0
+range = 275.0
 cooldown = 2.35
 burst_count = 2
-burst_spread = 0.06
+burst_spread = 0.05
 projectile_speed = 235.0
 splash_radius = 14.0
 projectile_kind = "torpedo"
@@ -35,5 +39,8 @@ can_hit_land = false
 can_hit_sea = true
 can_hit_air = false
 can_hit_submerged = true
+turret_fixed = true
+firing_arc_deg = 24.0
 turret_turn_rate = 0.0
-muzzle_offset = 16.0
+muzzle_points = [[22.09, -3.19], [22.09, 3.19]]
+muzzle_flash_scale = 0.55

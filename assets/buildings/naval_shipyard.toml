@@ -8,6 +8,7 @@ cost = 680.0
 build_time = 8.0
 can_produce = [
     "naval_engineer",
+    "amphibious_transport",
     "patrol_gunboat",
     "missile_destroyer",
     "heavy_battleship",
@@ -22,4 +23,4 @@ armor_class = "structure"
 radius = 30.0
 sight_range = 270.0
 sprite_key = "naval_shipyard"
-visual_size = 82.0
+visual_size = 140.0

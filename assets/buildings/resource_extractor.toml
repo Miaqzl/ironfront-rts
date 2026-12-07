@@ -16,12 +16,12 @@ armor_class = "structure"
 radius = 22.0
 sight_range = 200.0
 sprite_key = "resource_extractor"
-visual_size = 56.0
+visual_size = 64.0
 
 # ── 工业排热口 + 战损冒烟 ──
 [[emitters]]
 name = "extractor_exhaust"
-offset = [-12.0, 10.0]
+offset = [-12.39, 10.32]
 trigger = "always"
 interval = 0.45
 dir_angle_deg = 150.0
@@ -31,7 +31,7 @@ min_zoom = 0.55
 
 [[emitters]]
 name = "extractor_damage_smoke"
-offset = [3.0, -4.0]
+offset = [3.1, -4.13]
 trigger = "damaged_below"
 hp_threshold = 0.55
 interval = 0.25

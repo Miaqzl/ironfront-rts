@@ -31,20 +31,51 @@ pub(super) fn draw_minimap(
             let w = world.map.width;
             let h = world.map.height;
             let mut pixels = Vec::with_capacity(w * h);
-            for &t in &world.map.tiles {
-                let c = match t {
-                    TerrainType::Grass => Color32::from_rgb(56, 98, 48),
-                    TerrainType::Dirt => Color32::from_rgb(96, 76, 54),
-                    TerrainType::Sand => Color32::from_rgb(176, 154, 104),
-                    TerrainType::Snow => Color32::from_rgb(198, 212, 226),
-                    TerrainType::ShallowWater => Color32::from_rgb(34, 102, 134),
-                    TerrainType::DeepWater => Color32::from_rgb(15, 46, 82),
-                    TerrainType::Cliff => Color32::from_rgb(76, 60, 48),
-                    TerrainType::HighlandGrass => Color32::from_rgb(82, 126, 68),
-                    TerrainType::HighlandSnow => Color32::from_rgb(220, 232, 244),
-                    TerrainType::Ramp => Color32::from_rgb(122, 108, 86),
-                };
-                pixels.push(c);
+            for y in 0..h {
+                for x in 0..w {
+                    let t = world.map.terrain_at_tile(x, y);
+                    let tr = world.map.tier_at_tile(x, y);
+                    let n_higher = y > 0 && world.map.tier_at_tile(x, y - 1) > tr;
+                    let mut c = match t {
+                        TerrainType::Grass => Color32::from_rgb(76, 146, 56),
+                        TerrainType::Dirt => Color32::from_rgb(152, 124, 82),
+                        TerrainType::Sand => Color32::from_rgb(218, 194, 126),
+                        TerrainType::Snow => Color32::from_rgb(210, 228, 244),
+                        TerrainType::ShallowWater => Color32::from_rgb(44, 140, 184),
+                        TerrainType::DeepWater => Color32::from_rgb(18, 72, 142),
+                        TerrainType::Cliff => {
+                            if tr >= 3 {
+                                Color32::from_rgb(78, 86, 102)
+                            } else {
+                                Color32::from_rgb(92, 70, 52)
+                            }
+                        }
+                        TerrainType::HighlandGrass => {
+                            if tr >= 3 {
+                                Color32::from_rgb(132, 200, 92)
+                            } else {
+                                Color32::from_rgb(104, 174, 70)
+                            }
+                        }
+                        TerrainType::HighlandSnow => {
+                            if tr >= 3 {
+                                Color32::from_rgb(246, 252, 255)
+                            } else {
+                                Color32::from_rgb(228, 240, 252)
+                            }
+                        }
+                        TerrainType::Ramp => Color32::from_rgb(196, 178, 138),
+                    };
+                    // Crisp south drop-shadow underneath cliffs on the minimap too!
+                    if n_higher && t != TerrainType::Cliff && t != TerrainType::Ramp {
+                        c = Color32::from_rgb(
+                            (c.r() as f32 * 0.72) as u8,
+                            (c.g() as f32 * 0.74) as u8,
+                            (c.b() as f32 * 0.78) as u8,
+                        );
+                    }
+                    pixels.push(c);
+                }
             }
             let img = egui::ColorImage {
                 size: [w, h],

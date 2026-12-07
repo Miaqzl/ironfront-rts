@@ -1,9 +1,10 @@
 id = "torpedo_wake"
-shape = "ring"
-color_start = [0.76, 0.94, 1.0, 0.40]
-color_end = [0.60, 0.85, 1.0, 0.0]
-size = [3.0, 3.0]
-grow = 6.0
+shape = "soft_circle"
+sprite_key = "fx_bubble_cluster"
+color_start = [0.84, 0.96, 1.0, 0.58]
+color_end = [0.68, 0.90, 1.0, 0.0]
+size = [6.5, 6.5]
+grow = 5.0
 speed = 3.0
 speed_jitter = 2.0
 spread_deg = 25.0

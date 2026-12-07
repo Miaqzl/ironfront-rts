@@ -229,6 +229,7 @@ impl SimWorld {
     }
 
     fn from_save_game_inner(mut save: SaveGame, registry: Option<&DataRegistry>) -> Self {
+        save.map.ensure_derived_fields();
         let ulen = save.units.alive.len();
         if save.units.turret_recoil.len() < ulen {
             save.units.turret_recoil.resize(ulen, 0.0);
@@ -262,6 +263,15 @@ impl SimWorld {
         }
         if save.units.has_rally_point.len() < ulen {
             save.units.has_rally_point.resize(ulen, false);
+        }
+        if save.units.cargo.len() < ulen {
+            save.units.cargo.resize_with(ulen, Vec::new);
+        }
+        if save.units.load_target.len() < ulen {
+            save.units.load_target.resize(ulen, ironfront_core::UnitId::INVALID);
+        }
+        if save.units.unload_pos.len() < ulen {
+            save.units.unload_pos.resize(ulen, None);
         }
         let ww = save.map.world_width();
         let wh = save.map.world_height();

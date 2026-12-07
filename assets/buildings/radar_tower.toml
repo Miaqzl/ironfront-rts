@@ -1,0 +1,37 @@
+id = "radar_tower"
+display_name = "战略雷达站"
+branch = "defense"
+domain = "building"
+is_building = true
+footprint_tiles = [2, 2]
+reveals_submerged = true
+cost = 420.0
+build_time = 5.5
+
+max_hp = 680.0
+armor = 12.0
+armor_class = "structure"
+
+radius = 22.0
+sight_range = 760.0
+sprite_key = "strategic_radar_station"
+visual_size = 64.0
+
+[[attachments]]
+name = "radar_dish"
+sprite_key = "strategic_radar_dish"
+offset = [0.0, 0.0]
+size = [48.0, 48.0]
+render_order = 2
+mode = "spin"
+spin_speed = 1.4
+
+[[attachments]]
+name = "radar_beacon"
+shape_color = [0.28, 0.96, 1.0, 0.92]
+offset = [0.0, 0.0]
+size = [4.74, 4.74]
+render_order = 3
+mode = "blink"
+blink_freq = 1.1
+blink_phase = 0.0

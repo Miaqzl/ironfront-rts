@@ -30,6 +30,16 @@ pub struct ExtraTurretState {
     pub recoil: f32,
 }
 
+/// Preserved passenger unit stored inside a friendly transport (survives Save/Load with exact HP/XP/Rank!).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredPassenger {
+    pub def_id: UnitDefId,
+    pub hp: f32,
+    pub shield: f32,
+    pub xp: f32,
+    pub rank: u8,
+}
+
 /// Structure-of-Arrays (SoA) storage for 10,000+ units & buildings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UnitStore {
@@ -98,6 +108,15 @@ pub struct UnitStore {
     /// True ONLY when the player/Bot has explicitly assigned a custom rally point (no default bottom-right line!).
     #[serde(default)]
     pub has_rally_point: Vec<bool>,
+    /// Passengers currently carried inside this transport unit.
+    #[serde(default)]
+    pub cargo: Vec<Vec<StoredPassenger>>,
+    /// Friendly transport UnitId this unit is currently moving to board (`UnitId::INVALID` if none).
+    #[serde(default)]
+    pub load_target: Vec<UnitId>,
+    /// Target drop-off/airdrop world position for a transport executing an unload order.
+    #[serde(default)]
+    pub unload_pos: Vec<Option<Vec2>>,
 
     free_slots: Vec<u32>,
     pub alive_count: usize,
@@ -149,6 +168,9 @@ impl UnitStore {
             build_progress: Vec::with_capacity(cap),
             rally_point: Vec::with_capacity(cap),
             has_rally_point: Vec::with_capacity(cap),
+            cargo: Vec::with_capacity(cap),
+            load_target: Vec::with_capacity(cap),
+            unload_pos: Vec::with_capacity(cap),
             free_slots: Vec::new(),
             alive_count: 0,
         }
@@ -183,6 +205,18 @@ impl UnitStore {
     }
 
     #[inline]
+    pub fn used_cargo_slots(&self, idx: usize, registry: &DataRegistry) -> u8 {
+        self.cargo
+            .get(idx)
+            .map(|list| {
+                list.iter()
+                    .map(|p| registry.get(p.def_id).effective_transport_size().max(1))
+                    .fold(0u8, |acc, s| acc.saturating_add(s))
+            })
+            .unwrap_or(0)
+    }
+
+    #[inline]
     pub fn effective_max_hp(
         &self,
         idx: usize,
@@ -203,6 +237,30 @@ impl UnitStore {
             }
         } else {
             def.default_layer()
+        }
+    }
+
+    /// Continuous vertical world height `z` across all 4 battle strata:
+    /// - Submerged submarines: `-12.0`
+    /// - Surface water / Tier-1 land: `0.0`
+    /// - Highland Tier-2 / Peak Tier-3: `+16.0` / `+32.0`
+    /// - Airborne aircraft (Low VTOL / High Jet): `ground_z + altitude` (`+18.0 .. +72.0`)
+    #[inline]
+    pub fn effective_z(
+        &self,
+        idx: usize,
+        def: &ironfront_data::UnitDef,
+        map: &crate::map::GameMap,
+    ) -> f32 {
+        if def.is_submersible {
+            return -12.0;
+        }
+        let tier = map.tier_at_world(self.pos[idx]);
+        let ground_z = (tier.saturating_sub(1) as f32) * 16.0;
+        if def.domain == MovementDomain::Air {
+            ground_z + self.altitude[idx]
+        } else {
+            ground_z
         }
     }
 
@@ -299,6 +357,11 @@ impl UnitStore {
             if idx < self.has_rally_point.len() {
                 self.has_rally_point[idx] = false;
             }
+            if idx < self.cargo.len() {
+                self.cargo[idx].clear();
+                self.load_target[idx] = UnitId::INVALID;
+                self.unload_pos[idx] = None;
+            }
             self.alive_count += 1;
             self.unit_id(idx)
         } else {
@@ -356,6 +419,9 @@ impl UnitStore {
             self.build_progress.push(0.0);
             self.rally_point.push(rally);
             self.has_rally_point.push(false);
+            self.cargo.push(Vec::new());
+            self.load_target.push(UnitId::INVALID);
+            self.unload_pos.push(None);
             self.alive_count += 1;
             self.unit_id(idx)
         }
@@ -364,6 +430,11 @@ impl UnitStore {
     pub fn despawn(&mut self, idx: usize) {
         if self.alive[idx] {
             self.alive[idx] = false;
+            if idx < self.cargo.len() {
+                self.cargo[idx].clear();
+                self.load_target[idx] = UnitId::INVALID;
+                self.unload_pos[idx] = None;
+            }
             self.alive_count = self.alive_count.saturating_sub(1);
             self.free_slots.push(idx as u32);
         }

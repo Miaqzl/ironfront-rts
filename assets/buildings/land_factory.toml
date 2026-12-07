@@ -10,8 +10,11 @@ can_produce = [
     "combat_engineer",
     "shock_trooper",
     "scout_buggy",
+    "mobile_flak",
     "main_battle_tank",
+    "hover_tank",
     "rocket_artillery",
+    "heavy_tank",
     "aegis_mech",
 ]
 
@@ -22,4 +25,4 @@ armor_class = "structure"
 radius = 28.0
 sight_range = 250.0
 sprite_key = "land_factory"
-visual_size = 76.0
+visual_size = 124.0

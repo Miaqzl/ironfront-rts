@@ -1,0 +1,50 @@
+id = "amphibious_transport"
+display_name = "气垫登陆艇"
+branch = "sea"
+domain = "amphibious"
+cost = 420.0
+build_time = 5.5
+transport_capacity = 8
+
+max_hp = 540.0
+armor = 12.0
+armor_class = "medium"
+
+speed = 86.0
+mass = 65.0
+turn_rate = 2.8
+radius = 18.0
+sight_range = 290.0
+
+sprite_key = "hover_landing_craft"
+visual_size = 66.0
+vfx_kind = "hover_glow"
+
+[[attachments]]
+name = "port_duct_fan"
+sprite_key = "hover_landing_fan"
+offset = [-20.46, -5.68]
+size = [10.82, 10.82]
+render_order = 2
+mode = "spin"
+spin_speed = 15.0
+
+[[attachments]]
+name = "starboard_duct_fan"
+sprite_key = "hover_landing_fan"
+offset = [-20.46, 5.68]
+size = [10.82, 10.82]
+render_order = 2
+mode = "spin"
+spin_speed = -15.0
+
+[[emitters]]
+name = "hull_damage_smoke"
+offset = [-11.0, 0.0]
+trigger = "damaged_below"
+hp_threshold = 0.55
+interval = 0.22
+dir_angle_deg = 180.0
+effect = "damage_smoke"
+scale = 1.0
+min_zoom = 0.30

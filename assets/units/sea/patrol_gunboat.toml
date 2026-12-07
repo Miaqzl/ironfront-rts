@@ -10,12 +10,13 @@ armor = 5.0
 armor_class = "light"
 
 speed = 114.0
+mass = 25.0
 turn_rate = 3.8
-radius = 11.0
+radius = 12.5
 sight_range = 295.0
 
 sprite_key = "patrol_gunboat"
-visual_size = 36.0
+visual_size = 44.0
 vfx_kind = "naval_light_wake"
 
 [[weapons]]
@@ -23,9 +24,11 @@ name = "Twin 30mm Naval Gun"
 ammo = "rotary_20mm"
 turret_id = "deck_mg"
 render_order = 2
-mount_offset = [5.0, 0.0]
+mount_offset = [0.0, 0.0]
 turret_sprite_key = "turret_mg"
-turret_scale = 0.50
+turret_scale = 0.48
+fire_mode = "alternating"
+barrel_delay = 0.08
 damage = 9.0
 armor_pen = 5.0
 range = 195.0
@@ -34,9 +37,9 @@ burst_count = 2
 burst_spread = 0.05
 projectile_speed = 540.0
 projectile_kind = "bullet"
-projectile_size = [6.5, 1.8]
+projectile_size = [5.5, 1.5]
 can_hit_land = true
 can_hit_sea = true
 can_hit_air = true
-muzzle_points = [[10.0, -1.8], [10.0, 1.8]]
-muzzle_flash_scale = 0.78
+muzzle_points = [[11.0, -2.08], [11.0, 2.08]]
+muzzle_flash_scale = 0.72

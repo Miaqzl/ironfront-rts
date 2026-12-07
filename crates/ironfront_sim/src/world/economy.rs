@@ -27,6 +27,7 @@ impl SimWorld {
         let mut spawned_from_factories: Vec<(UnitDefId, FactionId, Vec2, Vec2, bool)> = Vec::new();
         let mut completed_buildings: Vec<(String, FactionId, Vec2)> = Vec::new();
         let mut nano_work: Vec<(usize, usize, f32, bool)> = Vec::new();
+        let mut repair_bay_work: Vec<(usize, usize, f32)> = Vec::new();
         let mut active_factories: Vec<usize> = Vec::new();
         let vet_regen = registry.rules.veterancy.regen_per_rank;
 
@@ -264,6 +265,47 @@ impl SimWorld {
                 }
             }
 
+            // Auto-Repair Station scan (e.g. Repair Bay automatically repairs up to 2 damaged nearby allies!)
+            if completed && def.auto_repair_rate > 0.0 && def.auto_repair_radius > 1.0 {
+                let my_pos = self.units.pos[idx];
+                let my_fac = self.units.faction[idx];
+                let r = def.auto_repair_radius;
+                let r2 = r * r;
+                let mut best: [(Option<usize>, f32); 2] = [(None, f32::MAX), (None, f32::MAX)];
+                self.unit_grid.query_radius(my_pos, r, |c_u32| {
+                    let cidx = c_u32 as usize;
+                    if cidx == idx
+                        || !self.units.alive[cidx]
+                        || self.units.build_completion[cidx] < 0.99
+                        || !self.is_ally(self.units.faction[cidx], my_fac)
+                    {
+                        return;
+                    }
+                    let d2 = my_pos.distance_squared(self.units.pos[cidx]);
+                    if d2 > r2 {
+                        return;
+                    }
+                    let cdef = registry.get(self.units.def_id[cidx]);
+                    let max_hp = self.units.effective_max_hp(cidx, cdef, registry);
+                    if self.units.hp[cidx] >= max_hp - 1.0 {
+                        return;
+                    }
+                    let missing_frac = self.units.hp[cidx] / max_hp.max(1.0);
+                    let score = missing_frac * 200.0 + d2.sqrt() * 0.15;
+                    if score < best[0].1 {
+                        best[1] = best[0];
+                        best[0] = (Some(cidx), score);
+                    } else if score < best[1].1 {
+                        best[1] = (Some(cidx), score);
+                    }
+                });
+                for (opt_t, _) in best {
+                    if let Some(tidx) = opt_t {
+                        repair_bay_work.push((idx, tidx, def.auto_repair_rate));
+                    }
+                }
+            }
+
             // Collect active factories so production ticks AFTER same-tick power efficiency is computed!
             if completed && !self.units.build_queue[idx].is_empty() {
                 active_factories.push(idx);
@@ -373,6 +415,23 @@ impl SimWorld {
             }
         }
 
+        // Apply Auto-Repair Station healing & dual emerald NanoBeams!
+        for (bidx, tidx, rate) in repair_bay_work {
+            if !self.units.alive[bidx] || !self.units.alive[tidx] {
+                continue;
+            }
+            let tdef = registry.get(self.units.def_id[tidx]);
+            let max_hp = self.units.effective_max_hp(tidx, tdef, registry);
+            self.units.hp[tidx] = (self.units.hp[tidx] + rate * dt).min(max_hp);
+            if self.vfx_events.len() < 7500 {
+                self.vfx_events.push(VfxEvent::NanoBeam {
+                    from: self.units.pos[bidx],
+                    to: self.units.pos[tidx],
+                    is_repair: true,
+                });
+            }
+        }
+
         for (def_id, faction, spawn_pos, rally, has_rally) in spawned_from_factories {
             let heading = if has_rally {
                 (rally - spawn_pos).to_angle()
@@ -439,5 +498,4 @@ impl SimWorld {
             );
         }
     }
-
 }
