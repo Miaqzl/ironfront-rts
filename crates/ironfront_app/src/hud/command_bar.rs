@@ -114,7 +114,7 @@ pub(super) fn draw_command_panel(
                             RichText::new(format!(
                                 "{:.0}/{:.0}",
                                 world.units.hp[first_idx],
-                                world.units.effective_max_hp(first_idx, def)
+                                world.units.effective_max_hp(first_idx, def, registry)
                             ))
                             .size(12.0)
                             .color(pal.text),
@@ -262,28 +262,6 @@ pub(super) fn draw_command_panel(
         if !producible.is_empty() {
             ui.add_space(4.0);
             if def.is_building {
-                // Show active production summary across selected factories
-                let total_queued_all: usize = selected_indices
-                    .iter()
-                    .map(|&i| world.units.build_queue[i].len())
-                    .sum();
-                if let Some(&front_pid) = world.units.build_queue[first_idx].front() {
-                    let pdef = registry.get(front_pid);
-                    let frac = (world.units.build_progress[first_idx] / pdef.build_time.max(0.1))
-                        .clamp(0.0, 1.0);
-                    ui.add(
-                        egui::ProgressBar::new(frac)
-                            .text(format!(
-                                "生产: {} ({:.0}%) | 总队列 {}",
-                                pdef.display_name,
-                                frac * 100.0,
-                                total_queued_all
-                            ))
-                            .fill(pal.cyan),
-                    );
-                    ui.add_space(3.0);
-                }
-
                 egui::Grid::new("prod_grid")
                     .spacing([4.0, 4.0])
                     .show(ui, |ui| {
@@ -327,7 +305,7 @@ pub(super) fn draw_command_panel(
                                 actions.push(HudAction::CancelUnitMulti { def_id: pid });
                             }
                             resp.on_hover_text(format!(
-                                "{} (${:.0} | {:.1}s)\n左键: +1 (多工厂自动均衡分配)\nShift+左键: +5\n右键: 取消 1 个并 100% 退款",
+                                "{} (${:.0} | {:.1}s)\n左键: 所有选中工厂各 +1\nShift+左键: 各 +5\n右键: 所有选中工厂各取消 1 个并 100% 退款",
                                 pdef.display_name, pdef.cost, pdef.build_time
                             ));
                             if i % 2 == 1 {

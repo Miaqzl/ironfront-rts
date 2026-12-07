@@ -1,6 +1,7 @@
 use glam::Vec2;
 use ironfront_core::{angle_to_vec2, FactionId, LayerId, UnitId, MAX_FACTIONS};
 use ironfront_data::{DataRegistry, ProjectileKind, WeaponDef};
+use rustc_hash::FxHashSet;
 
 use crate::events::{NamedEffectSlot, VfxEvent};
 
@@ -122,6 +123,7 @@ impl SimWorld {
             return;
         }
         let mut intercepted_indices: Vec<(usize, FactionId, Vec2, [f32; 4])> = Vec::new();
+        let mut claimed: FxHashSet<usize> = FxHashSet::default();
 
         for idx in 0..self.units.len() {
             if !self.units.alive[idx]
@@ -144,12 +146,16 @@ impl SimWorld {
                     return;
                 }
                 let pidx = pidx_u32 as usize;
+                if claimed.contains(&pidx) {
+                    return;
+                }
                 let p = &self.projectiles[pidx];
                 if p.alive
                     && p.interceptable
                     && self.is_enemy(p.faction, my_faction)
                     && my_pos.distance_squared(p.pos) <= range_sq
                 {
+                    claimed.insert(pidx);
                     intercepted_indices.push((pidx, my_faction, my_pos, pd.beam_color));
                     shots_left -= 1;
                 }
@@ -239,12 +245,49 @@ impl SimWorld {
 
             p.pos += p.vel * dt;
 
+            // Continuous swept segment-to-circle hit detection (prevents high-speed Railgun/Bullet tunneling!)
             let mut hit_unit: Option<usize> = None;
             if let Some(tidx) = self.units.resolve(p.target_unit) {
                 let tr = registry.get(self.units.def_id[tidx]).radius + 6.0;
-                if p.pos.distance_squared(self.units.pos[tidx]) <= tr * tr {
+                if dist_sq_point_to_segment(p.prev_pos, p.pos, self.units.pos[tidx]) <= tr * tr {
                     hit_unit = Some(tidx);
                 }
+            }
+            // If locked target died or dodged, allow non-splash shells/lasers to strike enemy units blocking their flight path!
+            if hit_unit.is_none() {
+                let mid = (p.prev_pos + p.pos) * 0.5;
+                let seg_r = p.prev_pos.distance(p.pos) * 0.5 + 24.0;
+                let p_fac = p.faction;
+                let p_prev = p.prev_pos;
+                let p_cur = p.pos;
+                let p_air = p.can_hit_air;
+                let p_sub = p.can_hit_submerged;
+                let mut best_d2 = f32::MAX;
+                self.unit_grid.query_radius(mid, seg_r, |uidx| {
+                    let i = uidx as usize;
+                    if !self.units.alive[i] {
+                        return;
+                    }
+                    let u_fac = self.units.faction[i];
+                    let hostile = u_fac != p_fac
+                        && self.faction_teams[u_fac.0 as usize]
+                            != self.faction_teams[p_fac.0 as usize];
+                    if !hostile {
+                        return;
+                    }
+                    let d = registry.get(self.units.def_id[i]);
+                    let eff_layer = self.units.effective_layer(i, d);
+                    let is_airborne = eff_layer >= LayerId::LOW_AIR;
+                    if (is_airborne && !p_air) || (d.is_submersible && !p_sub) {
+                        return;
+                    }
+                    let tr = d.radius + 4.0;
+                    let d2 = dist_sq_point_to_segment(p_prev, p_cur, self.units.pos[i]);
+                    if d2 <= tr * tr && d2 < best_d2 {
+                        best_d2 = d2;
+                        hit_unit = Some(i);
+                    }
+                });
             }
 
             if hit_unit.is_some() || p.life <= 0.0 {
@@ -307,7 +350,10 @@ impl SimWorld {
                 let mut victims = Vec::new();
                 self.unit_grid.query_radius(pos, splash, |uidx| {
                     let i = uidx as usize;
-                    if self.units.alive[i] && self.is_enemy(self.units.faction[i], src_faction) {
+                    if self.units.alive[i]
+                        && (registry.rules.combat.friendly_fire
+                            || self.is_enemy(self.units.faction[i], src_faction))
+                    {
                         let d = registry.get(self.units.def_id[i]);
                         let eff_layer = self.units.effective_layer(i, d);
                         let is_airborne = eff_layer >= LayerId::LOW_AIR;
@@ -541,7 +587,7 @@ impl SimWorld {
                     let kdef = registry.get(self.units.def_id[kidx]);
                     self.units.hp[kidx] = (self.units.hp[kidx]
                         + kdef.max_hp * registry.rules.veterancy.hp_bonus_per_rank)
-                        .min(self.units.effective_max_hp(kidx, kdef));
+                        .min(self.units.effective_max_hp(kidx, kdef, registry));
                 }
             }
 
@@ -617,6 +663,17 @@ impl SimWorld {
             );
         }
     }
+}
+
+#[inline]
+fn dist_sq_point_to_segment(a: Vec2, b: Vec2, p: Vec2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    if len2 <= 0.0001 {
+        return a.distance_squared(p);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    (a + ab * t).distance_squared(p)
 }
 
 #[inline]

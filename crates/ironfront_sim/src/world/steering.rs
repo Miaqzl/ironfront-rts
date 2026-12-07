@@ -202,6 +202,8 @@ impl SimWorld {
                                 None
                             }
                         } else {
+                            // Locked target died or is invalid/unhittable -> cleanly revert to Idle!
+                            arrived = true;
                             None
                         }
                     }
@@ -707,11 +709,28 @@ impl SimWorld {
             }
 
             // Update & fire independent EXTRA TURRETS (weapons 1..N, e.g. Battleship rear 406mm & AA deck gun!)
-            if def.weapons.len() > 1 && self.units.build_completion[idx] >= 0.99 {
+            let can_fire_extra = def.domain != MovementDomain::Air
+                || self.units.altitude[idx] >= AIRBORNE_ALTITUDE_THRESHOLD * 0.6;
+            if def.weapons.len() > 1 && self.units.build_completion[idx] >= 0.99 && can_fire_extra {
                 let hull_fwd = angle_to_vec2(self.units.heading[idx]);
                 let hull_right = Vec2::new(-hull_fwd.y, hull_fwd.x);
                 let my_fac = self.units.faction[idx];
-                let vet_cd_mult = 1.0 / (1.0 + self.units.rank[idx] as f32 * 0.12);
+                let vet_rof = registry.rules.veterancy.fire_rate_bonus_per_rank;
+                let buff_rof = self.units.buff_fire_rate_mult.get(idx).copied().unwrap_or(1.0);
+                let p_eff = self
+                    .faction_power_efficiency
+                    .get(my_fac.0 as usize)
+                    .copied()
+                    .unwrap_or(1.0);
+                let vet_cd_mult =
+                    1.0 / ((1.0 + self.units.rank[idx] as f32 * vet_rof) * buff_rof * p_eff).max(0.2);
+                let on_high = self.map.terrain_at_world(self.units.pos[idx]).elevation_tier()
+                    == ElevationTier::Upper;
+                let high_range_mult = if on_high && def.domain != MovementDomain::Air {
+                    1.0 + registry.rules.combat.highland_range_bonus
+                } else {
+                    1.0
+                };
 
                 for w_i in 1..def.weapons.len() {
                     let weapon = &def.weapons[w_i];
@@ -733,9 +752,10 @@ impl SimWorld {
                     let mount_world = self.units.pos[idx]
                         + hull_fwd * weapon.mount_offset[0]
                         + hull_right * weapon.mount_offset[1];
-                    let range_sq = weapon.range * weapon.range;
+                    let eff_range = weapon.range * high_range_mult;
+                    let range_sq = eff_range * eff_range;
                     let mut best: Option<(usize, Vec2, f32)> = None;
-                    self.unit_grid.query_radius(mount_world, weapon.range, |c_u32| {
+                    self.unit_grid.query_radius(mount_world, eff_range, |c_u32| {
                         let cidx = c_u32 as usize;
                         if cidx == idx || !self.units.alive[cidx] || !self.is_enemy(self.units.faction[cidx], my_fac) {
                             return;

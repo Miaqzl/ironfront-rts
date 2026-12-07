@@ -128,7 +128,7 @@ impl VfxSystem {
             let alt = world.units.altitude[idx];
             let draw_pos = pos + Vec2::new(0.0, -alt * 0.35);
             let comp = world.units.build_completion[idx];
-            let max_hp = world.units.effective_max_hp(idx, def).max(1.0);
+            let max_hp = world.units.effective_max_hp(idx, def, registry).max(1.0);
             let hp_frac = world.units.hp[idx] / max_hp;
             let spd = world.units.vel[idx].length();
             let fstate = world.units.flight_state[idx];

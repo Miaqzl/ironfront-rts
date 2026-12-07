@@ -82,6 +82,8 @@ pub struct SaveGame {
     #[serde(default = "default_power_eff")]
     pub faction_power_efficiency: [f32; MAX_FACTIONS],
     #[serde(default)]
+    pub vein_reserves: Vec<f32>,
+    #[serde(default)]
     pub mod_ui: ModUiRuntime,
     #[serde(default)]
     pub script_state: ScriptSaveState,
@@ -201,6 +203,7 @@ impl SimWorld {
             faction_resource_rates: self.faction_resource_rates,
             faction_resource_caps: self.faction_resource_caps,
             faction_power_efficiency: self.faction_power_efficiency,
+            vein_reserves: self.vein_reserves.clone(),
             mod_ui: self.mod_ui.clone(),
             script_state: self.script_engine.to_save_state(),
             faction_teams: self.faction_teams,
@@ -257,6 +260,9 @@ impl SimWorld {
         if save.units.stuck_anchor.len() < ulen {
             save.units.stuck_anchor = save.units.pos.clone();
         }
+        if save.units.has_rally_point.len() < ulen {
+            save.units.has_rally_point.resize(ulen, false);
+        }
         let ww = save.map.world_width();
         let wh = save.map.world_height();
         let bots: [Option<Box<dyn BotController>>; MAX_FACTIONS] = std::array::from_fn(|_| None);
@@ -303,6 +309,7 @@ impl SimWorld {
             faction_resource_rates: save.faction_resource_rates,
             faction_resource_caps: save.faction_resource_caps,
             faction_power_efficiency: save.faction_power_efficiency,
+            vein_reserves: save.vein_reserves,
             mod_ui: save.mod_ui,
             script_engine,
             faction_teams: save.faction_teams,

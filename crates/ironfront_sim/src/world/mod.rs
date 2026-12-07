@@ -140,6 +140,8 @@ pub struct SimWorld {
     pub faction_resource_caps: [[f32; MAX_RESOURCES]; MAX_FACTIONS],
     /// Power/balance efficiency multiplier (1.0 normal, <1.0 when a Balance resource is in deficit).
     pub faction_power_efficiency: [f32; MAX_FACTIONS],
+    /// Remaining extractable reserves per strategic mineral vein when `rules.economy.vein_finite_reserves > 0`.
+    pub vein_reserves: Vec<f32>,
     /// Dynamic runtime state for declarative Mod UI panels & scripted toasts/alerts.
     pub mod_ui: ModUiRuntime,
     /// Sandboxed Rhai event scripting engine (zero per-unit overhead; fires only on discrete events!).
@@ -227,6 +229,7 @@ impl SimWorld {
             faction_resource_rates: [[0.0; MAX_RESOURCES]; MAX_FACTIONS],
             faction_resource_caps: [[0.0; MAX_RESOURCES]; MAX_FACTIONS],
             faction_power_efficiency: [1.0; MAX_FACTIONS],
+            vein_reserves: Vec::new(),
             mod_ui: ModUiRuntime::default(),
             script_engine: ModScriptEngine::new(),
             faction_teams: std::array::from_fn(|i| i as u8),
@@ -310,6 +313,12 @@ impl SimWorld {
         self.update_fog(registry);
         self.nav_occ.rebuild(&self.map, &self.units, registry);
         self.nav_dirty = false;
+        let vein_cap = registry.rules.economy.vein_finite_reserves.max(0.0);
+        self.vein_reserves = if vein_cap > 0.0 {
+            vec![vein_cap; self.map.resource_nodes.len()]
+        } else {
+            Vec::new()
+        };
         self.init_mod_runtime(registry);
         self.init_config.active_mods = registry.active_mods.iter().map(|m| m.id.clone()).collect();
     }
@@ -402,7 +411,7 @@ impl SimWorld {
         true
     }
 
-    /// Spend base `credits` and any Stockpile `extra_costs` for `def`.
+    /// Spend base `credits`, Stockpile `extra_costs`, and reserve Cap usage immediately so same-tick queuing cannot overflow Cap!
     pub fn spend_for_unit(&mut self, faction: FactionId, def: &UnitDef, registry: &DataRegistry) {
         let f = faction.0 as usize;
         if f >= MAX_FACTIONS {
@@ -413,8 +422,48 @@ impl SimWorld {
         self.faction_stats[f].credits_spent += def.cost as f64;
         for (res_id, &amt) in &def.extra_costs {
             if let Some(slot) = registry.resource_index(res_id) {
-                if registry.resources[slot].kind == ResourceKind::Stockpile {
-                    self.add_resource(faction, slot, -amt);
+                match registry.resources[slot].kind {
+                    ResourceKind::Stockpile => {
+                        self.add_resource(faction, slot, -amt);
+                    }
+                    ResourceKind::Cap => {
+                        self.faction_resource_rates[f][slot] += amt;
+                    }
+                    ResourceKind::Balance => {}
+                }
+            }
+        }
+    }
+
+    /// Refund base `credits`, Stockpile `extra_costs`, and release Cap reservation when cancelling production or selling a building!
+    pub fn refund_unit_resources(
+        &mut self,
+        faction: FactionId,
+        def: &UnitDef,
+        ratio: f32,
+        release_cap: bool,
+        registry: &DataRegistry,
+    ) {
+        let f = faction.0 as usize;
+        if f >= MAX_FACTIONS {
+            return;
+        }
+        let r = ratio.clamp(0.0, 1.0);
+        let credit_refund = def.cost * r;
+        self.add_resource(faction, 0, credit_refund);
+        self.faction_stats[f].credits_spent =
+            (self.faction_stats[f].credits_spent - credit_refund as f64).max(0.0);
+        for (res_id, &amt) in &def.extra_costs {
+            if let Some(slot) = registry.resource_index(res_id) {
+                match registry.resources[slot].kind {
+                    ResourceKind::Stockpile => {
+                        self.add_resource(faction, slot, amt * r);
+                    }
+                    ResourceKind::Cap if release_cap => {
+                        self.faction_resource_rates[f][slot] =
+                            (self.faction_resource_rates[f][slot] - amt).max(0.0);
+                    }
+                    _ => {}
                 }
             }
         }

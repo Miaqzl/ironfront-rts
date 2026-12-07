@@ -302,68 +302,59 @@ impl IronfrontApp {
                     }
                 }
                 HudAction::QueueUnitMulti { def_id, count } => {
-                    // Load-balanced production across ALL selected capable factories (shortest queue first!)
-                    let mut factories: Vec<(UnitId, usize)> = self
+                    // Broadcast production to ALL selected capable factories simultaneously!
+                    // Selecting 5 factories & clicking once queues `count` units on EVERY factory!
+                    let factories: Vec<UnitId> = self
                         .selected
                         .iter()
-                        .filter_map(|&uid| {
-                            let idx = self.world.units.resolve(uid)?;
+                        .copied()
+                        .filter(|&uid| {
+                            let Some(idx) = self.world.units.resolve(uid) else {
+                                return false;
+                            };
                             if !self
                                 .world
                                 .can_control(self.local_faction(), self.world.units.faction[idx])
                                 || self.world.units.build_completion[idx] < 0.99
                             {
-                                return None;
+                                return false;
                             }
                             let fdef_id = self.world.units.def_id[idx];
-                            if !self.registry.producible_ids(fdef_id).contains(&def_id) {
-                                return None;
-                            }
-                            Some((uid, self.world.units.build_queue[idx].len()))
+                            self.registry.producible_ids(fdef_id).contains(&def_id)
                         })
                         .collect();
                     if !factories.is_empty() {
-                        for _ in 0..count {
-                            if let Some(best) = factories.iter_mut().min_by_key(|(_, q)| *q) {
-                                best.1 += 1;
-                                self.pending_cmds.push(SimCommand::QueueProduction {
-                                    faction: self.local_faction(),
-                                    factory: best.0,
-                                    def_id,
-                                    count: 1,
-                                });
-                            }
+                        for factory in factories {
+                            self.pending_cmds.push(SimCommand::QueueProduction {
+                                faction: self.local_faction(),
+                                factory,
+                                def_id,
+                                count,
+                            });
                         }
                         self.audio.play_ui(SfxKind::UiClick);
                     }
                 }
                 HudAction::CancelUnitMulti { def_id } => {
-                    // Cancel 1 queued unit from the selected factory with the longest queue of `def_id` (100% refund!)
-                    let best_factory = self
-                        .selected
-                        .iter()
-                        .filter_map(|&uid| {
-                            let idx = self.world.units.resolve(uid)?;
-                            if !self
+                    // Symmetrically cancel 1 queued instance of `def_id` on EVERY selected factory that has it queued!
+                    let mut cancelled_any = false;
+                    for &uid in &self.selected {
+                        if let Some(idx) = self.world.units.resolve(uid) {
+                            if self
                                 .world
                                 .can_control(self.local_faction(), self.world.units.faction[idx])
+                                && self.world.units.build_queue[idx].contains(&def_id)
                             {
-                                return None;
+                                self.pending_cmds.push(SimCommand::CancelProduction {
+                                    faction: self.local_faction(),
+                                    factory: uid,
+                                    def_id,
+                                });
+                                cancelled_any = true;
                             }
-                            let cnt = self.world.units.build_queue[idx]
-                                .iter()
-                                .filter(|&&q| q == def_id)
-                                .count();
-                            (cnt > 0).then_some((uid, cnt))
-                        })
-                        .max_by_key(|(_, cnt)| *cnt)
-                        .map(|(uid, _)| uid);
-                    if let Some(factory) = best_factory {
-                        self.pending_cmds.push(SimCommand::CancelProduction {
-                            faction: self.local_faction(),
-                            factory,
-                            def_id,
-                        });
+                        }
+                    }
+                    if cancelled_any {
                         self.audio.play_ui(SfxKind::UiClick);
                     }
                 }

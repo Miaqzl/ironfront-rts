@@ -323,7 +323,7 @@ pub fn build_bot_observation(
             pos,
             vel: world.units.vel[idx],
             hp: world.units.hp[idx],
-            max_hp: world.units.effective_max_hp(idx, def),
+            max_hp: world.units.effective_max_hp(idx, def, registry),
             shield: world.units.shield[idx],
             max_shield,
             altitude: world.units.altitude[idx],

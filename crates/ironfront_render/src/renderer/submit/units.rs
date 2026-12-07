@@ -196,7 +196,7 @@ impl WorldRenderer {
 
                 // 3b) Data-driven Mechanical & Lighting Attachments (Spinning radars, Blinking wingtip nav lights, Damage overlays!)
                 if !def.attachments.is_empty() && comp >= 0.99 && camera.zoom >= 0.35 {
-                    let eff_max_hp = world.units.effective_max_hp(idx, def).max(1.0);
+                    let eff_max_hp = world.units.effective_max_hp(idx, def, registry).max(1.0);
                     let hp_ratio = world.units.hp[idx] / eff_max_hp;
                     for att in &def.attachments {
                         if att.mode == AttachmentMode::DamageOverlay && hp_ratio >= att.hp_threshold {
@@ -329,7 +329,7 @@ impl WorldRenderer {
                 }
 
                 // Construction progress bar (gold) or HP/Shield bars + Veterancy gold stars!
-                let eff_max_hp = world.units.effective_max_hp(idx, def);
+                let eff_max_hp = world.units.effective_max_hp(idx, def, registry);
                 let hp_frac = (world.units.hp[idx] / eff_max_hp).clamp(0.0, 1.0);
                 let max_sh = def.shield.as_ref().map_or(0.0, |s| s.max_shield);
                 let sh_frac = if max_sh > 0.0 {

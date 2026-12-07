@@ -95,8 +95,14 @@ impl WorldRenderer {
                     }
                 }
 
-                // Factory Rally Point Line
-                if def.is_building && !def.can_produce.is_empty() {
+                // Factory Rally Point Line (ONLY shown when player/Bot explicitly set a custom rally point!)
+                let has_rally = world
+                    .units
+                    .has_rally_point
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(false);
+                if def.is_building && !def.can_produce.is_empty() && has_rally {
                     let dst = world.units.rally_point[idx];
                     let delta = dst - pos;
                     let len = delta.length();

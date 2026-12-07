@@ -679,3 +679,155 @@ fn verify_v1_1_pathfinding_buildings_formations_and_arrival() {
         "ALL 12 AttackMove formation units must cleanly settle into Idle without destination jitter! ({idle_cnt}/12 idle)"
     );
 }
+
+#[test]
+fn verify_v1_1_1_core_logic_bugfixes_and_anti_cheat() {
+    let assets_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let registry = DataRegistry::load_from_dir(&assets_dir).expect("Load data registry");
+    let lf_id = registry.find_id("land_factory").expect("land_factory");
+    let mbt_id = registry.find_id("main_battle_tank").expect("main_battle_tank");
+    let ff_id = registry.find_id("flying_fortress").expect("flying_fortress");
+    let trooper_id = registry.find_id("shock_trooper").expect("shock_trooper");
+    let pd_id = registry.find_id("turret_point_defense").expect("turret_point_defense");
+
+    let mut world = SimWorld::new(80, 80, 101);
+    world.map.tiles.fill(ironfront_core::TerrainType::Grass);
+    world.set_bot(FactionId::ENEMY, None);
+    world.faction_stats[0].active = true;
+    world.faction_stats[1].active = true;
+    world.faction_credits[0] = 50_000.0;
+
+    // 1. Anti-cheat: Land Factory MUST reject queuing Air units (`flying_fortress`)!
+    let fac = world.units.spawn(lf_id, &registry, FactionId::PLAYER, Vec2::new(640.0, 640.0), 0.0);
+    assert!(
+        !world.units.has_rally_point[fac.index as usize],
+        "Fresh factory must NOT have a preset rally point!"
+    );
+    let credits_pre = world.credits(FactionId::PLAYER);
+    world.apply_commands(
+        &[SimCommand::QueueProduction {
+            faction: FactionId::PLAYER,
+            factory: fac,
+            def_id: ff_id,
+            count: 1,
+        }],
+        &registry,
+    );
+    assert!(world.units.build_queue[fac.index as usize].is_empty());
+    assert!((world.credits(FactionId::PLAYER) - credits_pre).abs() < 0.01);
+
+    // 2. Anti-cheat: BuildStructure MUST reject non-building unit OR empty builders list!
+    let count_pre = world.units.alive_count;
+    world.apply_commands(
+        &[
+            SimCommand::BuildStructure {
+                faction: FactionId::PLAYER,
+                builders: vec![],
+                def_id: lf_id,
+                pos: Vec2::new(800.0, 640.0),
+            },
+            SimCommand::BuildStructure {
+                faction: FactionId::PLAYER,
+                builders: vec![fac],
+                def_id: mbt_id,
+                pos: Vec2::new(864.0, 640.0),
+            },
+        ],
+        &registry,
+    );
+    assert_eq!(world.units.alive_count, count_pre, "Illegal BuildStructure commands must be rejected");
+
+    // 3. PD De-duplication: 2 PD turrets facing 2 enemy missiles on the SAME tick must intercept BOTH!
+    world.units.spawn(pd_id, &registry, FactionId::PLAYER, Vec2::new(1000.0, 1000.0), 0.0);
+    world.units.spawn(pd_id, &registry, FactionId::PLAYER, Vec2::new(1040.0, 1000.0), 0.0);
+    for oy in [-15.0f32, 15.0] {
+        world.projectiles.push(ironfront_sim::Projectile {
+            alive: true,
+            faction: FactionId::ENEMY,
+            source_unit: ironfront_core::UnitId::INVALID,
+            source_def: mbt_id,
+            weapon_idx: 0,
+            pos: Vec2::new(1080.0, 1000.0 + oy),
+            prev_pos: Vec2::new(1080.0, 1000.0 + oy),
+            vel: Vec2::new(-120.0, 0.0),
+            target_pos: Vec2::new(1000.0, 1000.0),
+            target_unit: ironfront_core::UnitId::INVALID,
+            speed: 120.0,
+            damage: 50.0,
+            armor_pen: 0.0,
+            shield_pierce: 0.0,
+            splash_radius: 0.0,
+            kind: ironfront_data::ProjectileKind::Missile,
+            visual_size: [10.0, 3.0],
+            interceptable: true,
+            can_hit_air: false,
+            can_hit_submerged: false,
+            ballistic_arc: 0.0,
+            total_flight_time: 1.0,
+            elapsed_flight: 0.0,
+            height: 0.0,
+            life: 2.0,
+        });
+    }
+    world.step(&registry, 1.0 / 30.0);
+    assert_eq!(
+        world.faction_stats[0].pd_intercepts, 2,
+        "2 PD turrets must split targets and intercept BOTH missiles in 1 tick!"
+    );
+
+    // 4. Continuous swept segment collision: ultra-fast railgun shot (1500 px/s = 50px/tick) MUST NOT tunnel through tiny trooper!
+    let target_inf = world.units.spawn(trooper_id, &registry, FactionId::ENEMY, Vec2::new(1525.0, 1500.0), 0.0);
+    let hp_pre = world.units.hp[target_inf.index as usize];
+    world.projectiles.push(ironfront_sim::Projectile {
+        alive: true,
+        faction: FactionId::PLAYER,
+        source_unit: ironfront_core::UnitId::INVALID,
+        source_def: mbt_id,
+        weapon_idx: 0,
+        pos: Vec2::new(1500.0, 1500.0),
+        prev_pos: Vec2::new(1500.0, 1500.0),
+        vel: Vec2::new(1500.0, 0.0), // Jumps from x=1500 to x=1550 in 1 tick, leaping right across x=1525!
+        target_pos: Vec2::new(1525.0, 1500.0),
+        target_unit: target_inf,
+        speed: 1500.0,
+        damage: 40.0,
+        armor_pen: 10.0,
+        shield_pierce: 0.0,
+        splash_radius: 0.0,
+        kind: ironfront_data::ProjectileKind::Railgun,
+        visual_size: [20.0, 3.0],
+        interceptable: false,
+        can_hit_air: false,
+        can_hit_submerged: false,
+        ballistic_arc: 0.0,
+        total_flight_time: 0.2,
+        elapsed_flight: 0.0,
+        height: 0.0,
+        life: 0.5,
+    });
+    world.step(&registry, 1.0 / 30.0);
+    assert!(
+        !world.units.alive[target_inf.index as usize]
+            || world.units.hp[target_inf.index as usize] < hp_pre,
+        "High-speed railgun shell must hit tiny infantry via swept segment collision (no tunneling!)"
+    );
+
+    // 5. AttackTarget cleanup: when locked target dies, attacker reverts cleanly to Idle!
+    let attacker = world.units.spawn(mbt_id, &registry, FactionId::PLAYER, Vec2::new(400.0, 400.0), 0.0);
+    let dead_enemy = world.units.spawn(trooper_id, &registry, FactionId::ENEMY, Vec2::new(500.0, 400.0), 0.0);
+    world.apply_commands(
+        &[SimCommand::AttackTarget {
+            faction: FactionId::PLAYER,
+            units: vec![attacker],
+            target: dead_enemy,
+        }],
+        &registry,
+    );
+    world.units.despawn(dead_enemy.index as usize);
+    world.step(&registry, 1.0 / 30.0);
+    assert_eq!(
+        world.units.order[attacker.index as usize],
+        ironfront_sim::OrderKind::Idle,
+        "Unit with AttackTarget on dead enemy must revert cleanly to Idle"
+    );
+}

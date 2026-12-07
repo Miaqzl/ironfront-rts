@@ -24,9 +24,10 @@ impl SimWorld {
             }
         }
         self.shield_auras_scratch.clear();
-        let mut spawned_from_factories: Vec<(UnitDefId, FactionId, Vec2, Vec2)> = Vec::new();
+        let mut spawned_from_factories: Vec<(UnitDefId, FactionId, Vec2, Vec2, bool)> = Vec::new();
         let mut completed_buildings: Vec<(String, FactionId, Vec2)> = Vec::new();
         let mut nano_work: Vec<(usize, usize, f32, bool)> = Vec::new();
+        let mut active_factories: Vec<usize> = Vec::new();
         let vet_regen = registry.rules.veterancy.regen_per_rank;
 
         for idx in 0..self.units.len() {
@@ -38,12 +39,38 @@ impl SimWorld {
             let fidx = self.units.faction[idx].0 as usize;
 
             if completed && def.income_per_sec > 0.0 && fidx < self.faction_credits.len() {
-                let inc = def.income_per_sec * self.economy_multiplier.max(0.1);
-                self.faction_income[fidx] += inc;
-                self.faction_credits[fidx] += inc * dt;
-                self.faction_resources[fidx][0] = self.faction_credits[fidx];
-                self.faction_resource_rates[fidx][0] += inc;
-                self.faction_stats[fidx].credits_earned += (inc * dt) as f64;
+                let mut inc = def.income_per_sec * self.economy_multiplier.max(0.1);
+                let mut gained = inc * dt;
+                // Optional finite strategic mineral vein reserves (`rules.toml: economy.vein_finite_reserves > 0`)
+                if def.requires_resource_node && !self.vein_reserves.is_empty() {
+                    let upos = self.units.pos[idx];
+                    if let Some((v_i, _)) = self
+                        .map
+                        .resource_nodes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, &vn)| vn.distance_squared(upos) <= 56.0 * 56.0)
+                    {
+                        if v_i < self.vein_reserves.len() {
+                            let rem = self.vein_reserves[v_i];
+                            if rem <= 0.001 {
+                                inc = 0.0;
+                                gained = 0.0;
+                            } else {
+                                let take = gained.min(rem);
+                                self.vein_reserves[v_i] = (rem - take).max(0.0);
+                                gained = take;
+                            }
+                        }
+                    }
+                }
+                if gained > 0.0 {
+                    self.faction_income[fidx] += inc;
+                    self.faction_credits[fidx] += gained;
+                    self.faction_resources[fidx][0] = self.faction_credits[fidx];
+                    self.faction_resource_rates[fidx][0] += inc;
+                    self.faction_stats[fidx].credits_earned += gained as f64;
+                }
             }
             // Custom multi-resource production, upkeep & cap accounting (zero cost if mod adds none!)
             if fidx < MAX_FACTIONS {
@@ -85,7 +112,7 @@ impl SimWorld {
                         }
                     }
                 }
-                // Count unit Cap usage from `extra_costs` (e.g. `extra_costs = { pop = 2.0 }`)
+                // Count unit Cap usage from `extra_costs` (both live units AND queued units in factories!)
                 if !def.extra_costs.is_empty() {
                     for (rid, &amt) in &def.extra_costs {
                         if let Some(slot) = registry.resource_index(rid) {
@@ -95,11 +122,23 @@ impl SimWorld {
                         }
                     }
                 }
+                for &q_def_id in &self.units.build_queue[idx] {
+                    let qdef = registry.get(q_def_id);
+                    if !qdef.extra_costs.is_empty() {
+                        for (rid, &amt) in &qdef.extra_costs {
+                            if let Some(slot) = registry.resource_index(rid) {
+                                if registry.resources[slot].kind == ResourceKind::Cap {
+                                    self.faction_resource_rates[fidx][slot] += amt;
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Veteran passive self-repair (from rules.toml!)
             if completed && self.units.rank[idx] > 0 {
-                let max_hp = self.units.effective_max_hp(idx, def);
+                let max_hp = self.units.effective_max_hp(idx, def, registry);
                 if self.units.hp[idx] < max_hp {
                     self.units.hp[idx] =
                         (self.units.hp[idx] + self.units.rank[idx] as f32 * vet_regen * dt)
@@ -178,7 +217,7 @@ impl SimWorld {
                         }
                     } else {
                         let cdef = registry.get(self.units.def_id[cidx]);
-                        let max_hp = self.units.effective_max_hp(cidx, cdef);
+                        let max_hp = self.units.effective_max_hp(cidx, cdef, registry);
                         if self.units.hp[cidx] < max_hp - 1.0
                             && best_repair.map_or(true, |(_, bd)| d2 < bd)
                         {
@@ -225,37 +264,13 @@ impl SimWorld {
                 }
             }
 
-            // Factory production queue (scales with Balance resource efficiency, e.g. Low Power slows production!)
-            if completed {
-                if let Some(&next_def_id) = self.units.build_queue[idx].front() {
-                    let prod_def = registry.get(next_def_id);
-                    let eff = if fidx < MAX_FACTIONS {
-                        self.faction_power_efficiency[fidx]
-                    } else {
-                        1.0
-                    };
-                    self.units.build_progress[idx] += dt * eff;
-                    if self.units.build_progress[idx] >= prod_def.build_time {
-                        self.units.build_progress[idx] = 0.0;
-                        self.units.build_queue[idx].pop_front();
-                        let spawn_pos = self.nav_occ.find_nearest_passable(
-                            &self.map,
-                            self.units.pos[idx]
-                                + Vec2::new(def.radius + prod_def.radius + 8.0, 0.0),
-                            prod_def.domain,
-                        );
-                        spawned_from_factories.push((
-                            next_def_id,
-                            self.units.faction[idx],
-                            spawn_pos,
-                            self.units.rally_point[idx],
-                        ));
-                    }
-                }
+            // Collect active factories so production ticks AFTER same-tick power efficiency is computed!
+            if completed && !self.units.build_queue[idx].is_empty() {
+                active_factories.push(idx);
             }
         }
 
-        // Recompute per-faction Balance resource efficiency (e.g. Power deficit slows factories & turrets!)
+        // Recompute per-faction Balance resource efficiency FIRST so factories use same-tick power state!
         self.faction_power_efficiency = [1.0; MAX_FACTIONS];
         for (slot, rdef) in registry.resources.iter().enumerate().take(MAX_RESOURCES) {
             if rdef.kind == ResourceKind::Balance {
@@ -268,14 +283,53 @@ impl SimWorld {
             }
         }
 
-        // Apply Engineer construction & repair + emit NanoBeam VFX
+        // Advance active factory production queues with same-tick power efficiency!
+        for idx in active_factories {
+            let def = registry.get(self.units.def_id[idx]);
+            let fidx = self.units.faction[idx].0 as usize;
+            if let Some(&next_def_id) = self.units.build_queue[idx].front() {
+                let prod_def = registry.get(next_def_id);
+                let eff = if fidx < MAX_FACTIONS {
+                    self.faction_power_efficiency[fidx]
+                } else {
+                    1.0
+                };
+                self.units.build_progress[idx] += dt * eff;
+                if self.units.build_progress[idx] >= prod_def.build_time {
+                    self.units.build_progress[idx] = 0.0;
+                    self.units.build_queue[idx].pop_front();
+                    let spawn_pos = self.nav_occ.find_nearest_passable(
+                        &self.map,
+                        self.units.pos[idx] + Vec2::new(def.radius + prod_def.radius + 10.0, 0.0),
+                        prod_def.domain,
+                    );
+                    let has_rally = self
+                        .units
+                        .has_rally_point
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(false);
+                    spawned_from_factories.push((
+                        next_def_id,
+                        self.units.faction[idx],
+                        spawn_pos,
+                        self.units.rally_point[idx],
+                        has_rally,
+                    ));
+                }
+            }
+        }
+
+        // Apply Engineer construction & repair + emit NanoBeam VFX (scales cleanly with engineer `build_power`!)
         for (eidx, tidx, power, is_repair) in nano_work {
             let tdef = registry.get(self.units.def_id[tidx]);
             if is_repair {
-                let max_hp = self.units.effective_max_hp(tidx, tdef);
+                let max_hp = self.units.effective_max_hp(tidx, tdef, registry);
                 self.units.hp[tidx] = (self.units.hp[tidx] + power * 0.8 * dt).min(max_hp);
             } else {
-                let step = dt / tdef.build_time.max(1.0);
+                // Baseline combat_engineer `build_power` = 45.0 -> 1.0x speed; faster/slower engineers scale proportionally!
+                let power_mult = (power / 45.0).max(0.2);
+                let step = (dt * power_mult) / tdef.build_time.max(1.0);
                 let prev = self.units.build_completion[tidx];
                 let next = (prev + step).min(1.0);
                 self.units.build_completion[tidx] = next;
@@ -319,14 +373,23 @@ impl SimWorld {
             }
         }
 
-        for (def_id, faction, spawn_pos, rally) in spawned_from_factories {
-            let heading = (rally - spawn_pos).to_angle();
+        for (def_id, faction, spawn_pos, rally, has_rally) in spawned_from_factories {
+            let heading = if has_rally {
+                (rally - spawn_pos).to_angle()
+            } else {
+                0.0
+            };
             let uid = self.units.spawn(def_id, registry, faction, spawn_pos, heading);
             let idx = uid.index as usize;
-            self.units.order[idx] = OrderKind::AttackMove;
-            self.units.move_target[idx] = rally;
-            if idx < self.units.move_flow_goal.len() {
-                self.units.move_flow_goal[idx] = rally;
+            if has_rally {
+                self.units.order[idx] = OrderKind::AttackMove;
+                self.units.move_target[idx] = rally;
+                if idx < self.units.move_flow_goal.len() {
+                    self.units.move_flow_goal[idx] = rally;
+                }
+            } else {
+                // No custom rally point set: stay neatly parked right at the factory exit bay!
+                self.units.order[idx] = OrderKind::Idle;
             }
             let fidx = faction.0 as usize;
             if fidx < MAX_FACTIONS {

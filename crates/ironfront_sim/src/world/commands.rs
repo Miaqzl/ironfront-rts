@@ -60,6 +60,11 @@ impl SimWorld {
                             let def = registry.get(self.units.def_id[idx]);
                             if def.is_building {
                                 self.units.rally_point[idx] = *target;
+                                if idx < self.units.has_rally_point.len() {
+                                    // Clicking on the building itself clears its custom rally point!
+                                    self.units.has_rally_point[idx] =
+                                        target.distance(self.units.pos[idx]) > def.radius + 6.0;
+                                }
                                 continue;
                             }
                             match def.domain {
@@ -246,6 +251,19 @@ impl SimWorld {
                     pos,
                 } => {
                     let def = registry.get(*def_id);
+                    // Anti-cheat & rule validation: must be an actual building AND require at least 1 controlled alive builder!
+                    if !def.is_building {
+                        continue;
+                    }
+                    let has_valid_builder = builders.iter().any(|&buid| {
+                        self.units.resolve(buid).is_some_and(|bidx| {
+                            self.can_control(*faction, self.units.faction[bidx])
+                                && registry.get(self.units.def_id[bidx]).build_power > 0.0
+                        })
+                    });
+                    if !has_valid_builder {
+                        continue;
+                    }
                     if self.can_afford_unit(*faction, def, registry) {
                         // Unified sim-side grid snapping + footprint overlap check (prevents Bot building stacking!)
                         let fp = def.effective_footprint_tiles(TILE_SIZE);
@@ -342,10 +360,13 @@ impl SimWorld {
                 } => {
                     if let Some(idx) = self.units.resolve(*factory) {
                         let owner = self.units.faction[idx];
+                        let fdef = registry.get(self.units.def_id[idx]);
+                        let def = registry.get(*def_id);
+                        // Anti-cheat & rule validation: factory MUST be completed AND legally able to produce `def.id`!
                         if self.can_control(*faction, owner)
                             && self.units.build_completion[idx] >= 0.99
+                            && fdef.can_produce.iter().any(|p| p == &def.id)
                         {
-                            let def = registry.get(*def_id);
                             for _ in 0..*count {
                                 if self.can_afford_unit(owner, def, registry) {
                                     self.spend_for_unit(owner, def, registry);
@@ -373,16 +394,9 @@ impl SimWorld {
                                     self.units.build_progress[idx] = 0.0;
                                 }
                                 let def = registry.get(*def_id);
-                                let fidx = owner.0 as usize;
                                 let refund_ratio =
                                     registry.rules.economy.cancel_queue_refund_ratio.clamp(0.0, 1.0);
-                                if fidx < self.faction_credits.len() {
-                                    let refund = def.cost * refund_ratio;
-                                    self.add_resource(owner, 0, refund);
-                                    self.faction_stats[fidx].credits_spent =
-                                        (self.faction_stats[fidx].credits_spent - refund as f64)
-                                            .max(0.0);
-                                }
+                                self.refund_unit_resources(owner, def, refund_ratio, true, registry);
                             }
                         }
                     }
@@ -396,21 +410,18 @@ impl SimWorld {
                             if !self.can_control(*faction, owner) || !def.is_building {
                                 continue;
                             }
-                            let fidx = owner.0 as usize;
                             let comp = self.units.build_completion[idx];
-                            // Refund any queued units on this factory 100%, plus 75% of building cost (100% if just started blueprint!)
-                            if fidx < self.faction_credits.len() {
-                                while let Some(qdef_id) = self.units.build_queue[idx].pop_front() {
-                                    self.add_resource(owner, 0, registry.get(qdef_id).cost);
-                                }
-                                let refund_rate = if comp < 0.15 {
-                                    registry.rules.economy.blueprint_refund_ratio.clamp(0.0, 1.0)
-                                } else {
-                                    registry.rules.economy.sell_refund_ratio.clamp(0.0, 1.0)
-                                };
-                                let refund = def.cost * refund_rate;
-                                self.add_resource(owner, 0, refund);
+                            // Refund any queued units on this factory 100% (credits + extra_costs + Cap), plus building refund!
+                            while let Some(qdef_id) = self.units.build_queue[idx].pop_front() {
+                                let qdef = registry.get(qdef_id);
+                                self.refund_unit_resources(owner, qdef, 1.0, true, registry);
                             }
+                            let refund_rate = if comp < 0.15 {
+                                registry.rules.economy.blueprint_refund_ratio.clamp(0.0, 1.0)
+                            } else {
+                                registry.rules.economy.sell_refund_ratio.clamp(0.0, 1.0)
+                            };
+                            self.refund_unit_resources(owner, def, refund_rate, true, registry);
                             let bpos = self.units.pos[idx];
                             self.units.despawn(idx);
                             self.nav_dirty = true;
@@ -434,7 +445,12 @@ impl SimWorld {
                 } => {
                     if let Some(idx) = self.units.resolve(*factory) {
                         if self.can_control(*faction, self.units.faction[idx]) {
+                            let fdef = registry.get(self.units.def_id[idx]);
                             self.units.rally_point[idx] = *target;
+                            if idx < self.units.has_rally_point.len() {
+                                self.units.has_rally_point[idx] =
+                                    target.distance(self.units.pos[idx]) > fdef.radius + 6.0;
+                            }
                         }
                     }
                 }
@@ -495,7 +511,7 @@ impl SimWorld {
                             }
                         }
                         if ab.heal_amount > 0.0 {
-                            let max_hp = self.units.effective_max_hp(idx, def);
+                            let max_hp = self.units.effective_max_hp(idx, def, registry);
                             self.units.hp[idx] = (self.units.hp[idx] + ab.heal_amount).min(max_hp);
                         }
                         let cast_pos = target_pos.unwrap_or(self.units.pos[idx]);
@@ -519,12 +535,12 @@ impl SimWorld {
                         if let Some(ref target_def_name) = ab.transform_to {
                             if let Some(new_def_id) = registry.find_id(target_def_name) {
                                 let old_frac = (self.units.hp[idx]
-                                    / self.units.effective_max_hp(idx, def).max(1.0))
+                                    / self.units.effective_max_hp(idx, def, registry).max(1.0))
                                 .clamp(0.1, 1.0);
                                 let new_def = registry.get(new_def_id);
                                 self.units.def_id[idx] = new_def_id;
                                 self.units.hp[idx] =
-                                    self.units.effective_max_hp(idx, new_def) * old_frac;
+                                    self.units.effective_max_hp(idx, new_def, registry) * old_frac;
                             }
                         }
                         if ab.trigger_script || self.script_engine.has_scripts() {

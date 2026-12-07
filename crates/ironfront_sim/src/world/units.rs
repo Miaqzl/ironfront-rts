@@ -95,6 +95,9 @@ pub struct UnitStore {
     pub build_queue: Vec<VecDeque<UnitDefId>>,
     pub build_progress: Vec<f32>,
     pub rally_point: Vec<Vec2>,
+    /// True ONLY when the player/Bot has explicitly assigned a custom rally point (no default bottom-right line!).
+    #[serde(default)]
+    pub has_rally_point: Vec<bool>,
 
     free_slots: Vec<u32>,
     pub alive_count: usize,
@@ -145,6 +148,7 @@ impl UnitStore {
             build_queue: Vec::with_capacity(cap),
             build_progress: Vec::with_capacity(cap),
             rally_point: Vec::with_capacity(cap),
+            has_rally_point: Vec::with_capacity(cap),
             free_slots: Vec::new(),
             alive_count: 0,
         }
@@ -179,8 +183,14 @@ impl UnitStore {
     }
 
     #[inline]
-    pub fn effective_max_hp(&self, idx: usize, def: &ironfront_data::UnitDef) -> f32 {
-        def.max_hp * (1.0 + self.rank[idx] as f32 * 0.12)
+    pub fn effective_max_hp(
+        &self,
+        idx: usize,
+        def: &ironfront_data::UnitDef,
+        registry: &DataRegistry,
+    ) -> f32 {
+        def.max_hp
+            * (1.0 + self.rank[idx] as f32 * registry.rules.veterancy.hp_bonus_per_rank.max(0.0))
     }
 
     #[inline]
@@ -225,7 +235,7 @@ impl UnitStore {
         } else {
             0.0
         };
-        let rally = pos + Vec2::new(def.radius + 48.0, def.radius + 24.0);
+        let rally = pos + Vec2::new(def.radius + 26.0, 0.0);
 
         if let Some(slot) = self.free_slots.pop() {
             let idx = slot as usize;
@@ -286,6 +296,9 @@ impl UnitStore {
             self.build_queue[idx].clear();
             self.build_progress[idx] = 0.0;
             self.rally_point[idx] = rally;
+            if idx < self.has_rally_point.len() {
+                self.has_rally_point[idx] = false;
+            }
             self.alive_count += 1;
             self.unit_id(idx)
         } else {
@@ -342,6 +355,7 @@ impl UnitStore {
             self.build_queue.push(VecDeque::new());
             self.build_progress.push(0.0);
             self.rally_point.push(rally);
+            self.has_rally_point.push(false);
             self.alive_count += 1;
             self.unit_id(idx)
         }
