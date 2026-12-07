@@ -381,6 +381,15 @@ impl ScriptApi {
     }
 }
 
+/// Serializable snapshot of `ModScriptEngine` runtime state for lossless Campaign/Mod Save & Load!
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScriptSaveState {
+    pub timers: Vec<ScriptTimer>,
+    pub vars: FxHashMap<String, f64>,
+    pub str_vars: FxHashMap<String, String>,
+    pub started: bool,
+}
+
 /// Sandboxed Rhai Mod Event Script Engine (zero filesystem/network access, strict operation quota!).
 pub struct ModScriptEngine {
     engine: Engine,
@@ -452,6 +461,29 @@ impl ModScriptEngine {
         self.vars.clear();
         self.str_vars.clear();
         self.started = false;
+        self.compile_registry_scripts(registry);
+    }
+
+    /// Recompile scripts from `registry` while restoring saved variables, timers & `started` flag!
+    pub fn restore_from_save(&mut self, state: ScriptSaveState, registry: &DataRegistry) {
+        self.compiled.clear();
+        self.compile_registry_scripts(registry);
+        self.timers = state.timers;
+        self.vars = state.vars;
+        self.str_vars = state.str_vars;
+        self.started = state.started;
+    }
+
+    pub fn to_save_state(&self) -> ScriptSaveState {
+        ScriptSaveState {
+            timers: self.timers.clone(),
+            vars: self.vars.clone(),
+            str_vars: self.str_vars.clone(),
+            started: self.started,
+        }
+    }
+
+    fn compile_registry_scripts(&mut self, registry: &DataRegistry) {
         for s in &registry.scripts {
             match self.engine.compile(&s.source) {
                 Ok(ast) => {

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ironfront_core::{
-    FactionId, FastRng, MapGenConfig, SimCommand, StartingForcePreset, MAX_FACTIONS,
+    FactionId, FastRng, MapGenConfig, SimCommand, StartingForcePreset, MAX_FACTIONS, MAX_RESOURCES,
 };
 use ironfront_data::DataRegistry;
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use crate::flowfield::FlowFieldCache;
 use crate::fog::FogGrid;
 use crate::map::GameMap;
 use crate::report::MatchTelemetry;
+use crate::script::{ModScriptEngine, ModUiRuntime, ScriptSaveState};
 use crate::spatial::SpatialHashGrid;
 
 use super::{
@@ -36,6 +37,9 @@ pub struct ReplayInitConfig {
     /// Bot profiles & commands so loading a SaveGame automatically resumes the exact same AIs!
     #[serde(default)]
     pub slot_bots: Vec<(FactionId, BotProfile, String, Option<PathBuf>)>,
+    /// Active Mod IDs recorded at match start to warn/detect replay or save mod mismatches!
+    #[serde(default)]
+    pub active_mods: Vec<String>,
 }
 
 impl Default for ReplayInitConfig {
@@ -50,6 +54,7 @@ impl Default for ReplayInitConfig {
             human_faction: Some(FactionId::PLAYER),
             active_factions: vec![(FactionId::PLAYER, 0), (FactionId::ENEMY, 1)],
             slot_bots: Vec::new(),
+            active_mods: Vec::new(),
         }
     }
 }
@@ -68,6 +73,18 @@ pub struct SaveGame {
     pub projectiles: Vec<Projectile>,
     pub faction_credits: [f32; MAX_FACTIONS],
     pub faction_income: [f32; MAX_FACTIONS],
+    #[serde(default)]
+    pub faction_resources: [[f32; MAX_RESOURCES]; MAX_FACTIONS],
+    #[serde(default)]
+    pub faction_resource_rates: [[f32; MAX_RESOURCES]; MAX_FACTIONS],
+    #[serde(default)]
+    pub faction_resource_caps: [[f32; MAX_RESOURCES]; MAX_FACTIONS],
+    #[serde(default = "default_power_eff")]
+    pub faction_power_efficiency: [f32; MAX_FACTIONS],
+    #[serde(default)]
+    pub mod_ui: ModUiRuntime,
+    #[serde(default)]
+    pub script_state: ScriptSaveState,
     pub faction_teams: [u8; MAX_FACTIONS],
     pub shared_ally_vision: bool,
     pub shared_ally_control: bool,
@@ -79,6 +96,10 @@ pub struct SaveGame {
     pub match_outcome: MatchOutcome,
     pub rng: FastRng,
     pub replay_log: Vec<(u64, SimCommand)>,
+}
+
+fn default_power_eff() -> [f32; MAX_FACTIONS] {
+    [1.0; MAX_FACTIONS]
 }
 
 /// Lightweight deterministic Replay file (`.ifrep.json`) — stores only initial config + timestamped commands!
@@ -176,6 +197,12 @@ impl SimWorld {
             projectiles: self.projectiles.clone(),
             faction_credits: self.faction_credits,
             faction_income: self.faction_income,
+            faction_resources: self.faction_resources,
+            faction_resource_rates: self.faction_resource_rates,
+            faction_resource_caps: self.faction_resource_caps,
+            faction_power_efficiency: self.faction_power_efficiency,
+            mod_ui: self.mod_ui.clone(),
+            script_state: self.script_engine.to_save_state(),
             faction_teams: self.faction_teams,
             shared_ally_vision: self.shared_ally_vision,
             shared_ally_control: self.shared_ally_control,
@@ -189,7 +216,16 @@ impl SimWorld {
         }
     }
 
-    pub fn from_save_game(mut save: SaveGame) -> Self {
+    pub fn from_save_game(save: SaveGame) -> Self {
+        Self::from_save_game_inner(save, None)
+    }
+
+    /// Lossless SaveGame restore that also recompiles & restores Mod/Campaign Rhai script state!
+    pub fn from_save_game_with_registry(save: SaveGame, registry: &DataRegistry) -> Self {
+        Self::from_save_game_inner(save, Some(registry))
+    }
+
+    fn from_save_game_inner(mut save: SaveGame, registry: Option<&DataRegistry>) -> Self {
         let ulen = save.units.alive.len();
         if save.units.turret_recoil.len() < ulen {
             save.units.turret_recoil.resize(ulen, 0.0);
@@ -217,6 +253,25 @@ impl SimWorld {
         let bots: [Option<Box<dyn BotController>>; MAX_FACTIONS] = std::array::from_fn(|_| None);
         let unit_count = save.units.alive_count;
         let proj_count = save.projectiles.len();
+
+        let mut faction_resources = save.faction_resources;
+        for f in 0..MAX_FACTIONS {
+            // Backwards compatibility for pre-V1.0 saves where only `faction_credits` existed
+            if faction_resources[f][0] == 0.0 && save.faction_credits[f] != 0.0 {
+                faction_resources[f][0] = save.faction_credits[f];
+            }
+        }
+
+        let mut script_engine = ModScriptEngine::new();
+        if let Some(reg) = registry {
+            script_engine.restore_from_save(save.script_state, reg);
+        } else {
+            script_engine.timers = save.script_state.timers;
+            script_engine.vars = save.script_state.vars;
+            script_engine.str_vars = save.script_state.str_vars;
+            script_engine.started = save.script_state.started;
+        }
+
         Self {
             tick: save.tick,
             map: save.map,
@@ -231,18 +286,12 @@ impl SimWorld {
             flow_fields: FlowFieldCache::new(32),
             faction_credits: save.faction_credits,
             faction_income: save.faction_income,
-            faction_resources: {
-                let mut r = [[0.0; ironfront_core::MAX_RESOURCES]; MAX_FACTIONS];
-                for f in 0..MAX_FACTIONS {
-                    r[f][0] = save.faction_credits[f];
-                }
-                r
-            },
-            faction_resource_rates: [[0.0; ironfront_core::MAX_RESOURCES]; MAX_FACTIONS],
-            faction_resource_caps: [[0.0; ironfront_core::MAX_RESOURCES]; MAX_FACTIONS],
-            faction_power_efficiency: [1.0; MAX_FACTIONS],
-            mod_ui: crate::script::ModUiRuntime::default(),
-            script_engine: crate::script::ModScriptEngine::new(),
+            faction_resources,
+            faction_resource_rates: save.faction_resource_rates,
+            faction_resource_caps: save.faction_resource_caps,
+            faction_power_efficiency: save.faction_power_efficiency,
+            mod_ui: save.mod_ui,
+            script_engine,
             faction_teams: save.faction_teams,
             shared_ally_vision: save.shared_ally_vision,
             shared_ally_control: save.shared_ally_control,

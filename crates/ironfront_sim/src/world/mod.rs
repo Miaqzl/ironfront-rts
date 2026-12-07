@@ -1,7 +1,8 @@
-pub mod combat;
 pub mod commands;
 pub mod economy;
 pub mod persistence;
+pub mod projectiles;
+pub mod steering;
 pub mod units;
 
 pub use persistence::*;
@@ -301,6 +302,7 @@ impl SimWorld {
         }
         self.update_fog(registry);
         self.init_mod_runtime(registry);
+        self.init_config.active_mods = registry.active_mods.iter().map(|m| m.id.clone()).collect();
     }
 
     pub fn set_bot(&mut self, faction: FactionId, bot: Option<Box<dyn BotController>>) {
@@ -622,36 +624,27 @@ impl SimWorld {
             }
         };
 
-        spawn_named(self, "command_center", Vec2::new(0.0, 0.0));
+        let su = &registry.rules.starter_units;
+        spawn_named(self, &su.hq, Vec2::new(0.0, 0.0));
         match preset {
             StartingForcePreset::StandardBase => {
-                spawn_named(self, "combat_engineer", Vec2::new(72.0, 48.0));
+                spawn_named(self, &su.builder, Vec2::new(72.0, 48.0));
                 return;
             }
             StartingForcePreset::BaseAndExtractors => {
-                spawn_named(self, "resource_extractor", Vec2::new(-90.0, 50.0));
-                spawn_named(self, "resource_extractor", Vec2::new(50.0, -90.0));
-                spawn_named(self, "combat_engineer", Vec2::new(72.0, 48.0));
-                spawn_named(self, "combat_engineer", Vec2::new(48.0, 72.0));
+                spawn_named(self, &su.extractor, Vec2::new(-90.0, 50.0));
+                spawn_named(self, &su.extractor, Vec2::new(50.0, -90.0));
+                spawn_named(self, &su.builder, Vec2::new(72.0, 48.0));
+                spawn_named(self, &su.builder, Vec2::new(48.0, 72.0));
                 return;
             }
             StartingForcePreset::SkirmishForce => {
-                spawn_named(self, "resource_extractor", Vec2::new(-90.0, 50.0));
-                spawn_named(self, "resource_extractor", Vec2::new(50.0, -90.0));
-                spawn_named(self, "land_factory", Vec2::new(112.0, 24.0));
-                spawn_named(self, "combat_engineer", Vec2::new(72.0, 64.0));
-                spawn_named(self, "combat_engineer", Vec2::new(40.0, 88.0));
-                for (i, u) in [
-                    "main_battle_tank",
-                    "main_battle_tank",
-                    "shock_trooper",
-                    "shock_trooper",
-                    "shock_trooper",
-                    "shock_trooper",
-                ]
-                .iter()
-                .enumerate()
-                {
+                spawn_named(self, &su.extractor, Vec2::new(-90.0, 50.0));
+                spawn_named(self, &su.extractor, Vec2::new(50.0, -90.0));
+                spawn_named(self, &su.land_factory, Vec2::new(112.0, 24.0));
+                spawn_named(self, &su.builder, Vec2::new(72.0, 64.0));
+                spawn_named(self, &su.builder, Vec2::new(40.0, 88.0));
+                for (i, u) in su.skirmish_squad.iter().enumerate() {
                     let off = Vec2::new(180.0 + (i % 3) as f32 * 36.0, 40.0 + (i / 3) as f32 * 38.0);
                     spawn_named(self, u, off);
                 }
@@ -660,9 +653,9 @@ impl SimWorld {
             StartingForcePreset::SandboxShowcase => {}
         }
 
-        spawn_named(self, "resource_extractor", Vec2::new(-90.0, 50.0));
-        spawn_named(self, "resource_extractor", Vec2::new(50.0, -90.0));
-        spawn_named(self, "land_factory", Vec2::new(110.0, 20.0));
+        spawn_named(self, &su.extractor, Vec2::new(-90.0, 50.0));
+        spawn_named(self, &su.extractor, Vec2::new(50.0, -90.0));
+        spawn_named(self, &su.land_factory, Vec2::new(110.0, 20.0));
         spawn_named(self, "airfield", Vec2::new(20.0, 120.0));
 
         spawn_named(self, "turret_autocannon", Vec2::new(175.0, 85.0));

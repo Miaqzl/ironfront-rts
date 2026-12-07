@@ -499,3 +499,60 @@ fn verify_match_report_pack_export_and_telemetry() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn verify_mod_save_load_preserves_resources_ui_and_script_state() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let assets_dir = root.join("assets");
+    let demo_mod = ironfront_data::discover_mods(&root.join("mods"))
+        .into_iter()
+        .find(|m| m.manifest.id == "tactical_command_demo")
+        .expect("tactical_command_demo mod must exist");
+    let registry = DataRegistry::load_with_mod_roots(
+        &assets_dir,
+        &[(demo_mod.manifest, demo_mod.root_dir)],
+    )
+    .expect("Load tactical_command_demo mod");
+    let cp_slot = registry.resource_index("command_pts").expect("command_pts");
+
+    let mut world = SimWorld::new(100, 100, 999);
+    world.setup_default_skirmish(&registry);
+    assert_eq!(world.init_config.active_mods, vec!["tactical_command_demo".to_string()]);
+
+    // Run 35 ticks (>1.0s) so `on_match_start` + first `supply_tick` timer fire!
+    for _ in 0..35 {
+        world.step(&registry, 1.0 / 30.0);
+    }
+    let prog_before = world.mod_ui.get_progress("tactical_support", "charge_bar", 0.0);
+    assert!(prog_before > 0.04, "Expected supply_tick timer to advance charge_bar");
+    world.add_resource(FactionId::PLAYER, cp_slot, 3.0);
+    let cp_before = world.resource_amount(FactionId::PLAYER, cp_slot);
+
+    // Serialize -> Deserialize SaveGame JSON -> Restore with registry
+    let save = world.to_save_game("mod_roundtrip");
+    let json = serde_json::to_string(&save).expect("serialize mod SaveGame");
+    let parsed: ironfront_sim::SaveGame = serde_json::from_str(&json).expect("deserialize mod SaveGame");
+    let mut restored = SimWorld::from_save_game_with_registry(parsed, &registry);
+
+    // Multi-resources, Mod UI, Rhai vars/timers & started flag MUST all survive intact!
+    assert!((restored.resource_amount(FactionId::PLAYER, cp_slot) - cp_before).abs() < 0.01);
+    assert!(
+        restored
+            .mod_ui
+            .get_text("tactical_support", "supply_status", "")
+            .contains("卫星在线"),
+        "Mod UI label text must persist across Save/Load"
+    );
+    assert!(restored.script_engine.started, "Script `started` flag must persist");
+    assert!(!restored.script_engine.timers.is_empty(), "Script timers must persist");
+
+    // Step another 35 ticks: timer should CONTINUE advancing from saved progress (NOT reset via on_match_start!)
+    for _ in 0..35 {
+        restored.step(&registry, 1.0 / 30.0);
+    }
+    let prog_after = restored.mod_ui.get_progress("tactical_support", "charge_bar", 0.0);
+    assert!(
+        prog_after > prog_before + 0.03,
+        "Restored Rhai timer must continue advancing from {prog_before} -> got {prog_after}"
+    );
+}

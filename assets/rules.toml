@@ -21,3 +21,17 @@ vein_finite_reserves = 0.0
 
 [victory]
 mode = "annihilation"
+
+[starter_units]
+hq = "command_center"
+builder = "combat_engineer"
+extractor = "resource_extractor"
+land_factory = "land_factory"
+skirmish_squad = [
+  "main_battle_tank",
+  "main_battle_tank",
+  "shock_trooper",
+  "shock_trooper",
+  "shock_trooper",
+  "shock_trooper",
+]

@@ -1,4 +1,3 @@
-pub mod ai;
 pub mod bot_api;
 pub mod events;
 pub mod flowfield;

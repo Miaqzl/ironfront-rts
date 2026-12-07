@@ -241,6 +241,32 @@ pub struct VictoryRules {
     pub mode: VictoryMode,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StarterUnitsRules {
+    #[serde(default = "default_starter_hq")]
+    pub hq: String,
+    #[serde(default = "default_starter_builder")]
+    pub builder: String,
+    #[serde(default = "default_starter_extractor")]
+    pub extractor: String,
+    #[serde(default = "default_starter_factory")]
+    pub land_factory: String,
+    #[serde(default = "default_starter_squad")]
+    pub skirmish_squad: Vec<String>,
+}
+
+impl Default for StarterUnitsRules {
+    fn default() -> Self {
+        Self {
+            hq: default_starter_hq(),
+            builder: default_starter_builder(),
+            extractor: default_starter_extractor(),
+            land_factory: default_starter_factory(),
+            skirmish_squad: default_starter_squad(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GameRules {
     #[serde(default)]
@@ -251,6 +277,31 @@ pub struct GameRules {
     pub economy: EconomyRules,
     #[serde(default)]
     pub victory: VictoryRules,
+    #[serde(default)]
+    pub starter_units: StarterUnitsRules,
+}
+
+fn default_starter_hq() -> String {
+    "command_center".to_string()
+}
+fn default_starter_builder() -> String {
+    "combat_engineer".to_string()
+}
+fn default_starter_extractor() -> String {
+    "resource_extractor".to_string()
+}
+fn default_starter_factory() -> String {
+    "land_factory".to_string()
+}
+fn default_starter_squad() -> Vec<String> {
+    vec![
+        "main_battle_tank".into(),
+        "main_battle_tank".into(),
+        "shock_trooper".into(),
+        "shock_trooper".into(),
+        "shock_trooper".into(),
+        "shock_trooper".into(),
+    ]
 }
 
 fn default_armor_factor() -> f32 {
